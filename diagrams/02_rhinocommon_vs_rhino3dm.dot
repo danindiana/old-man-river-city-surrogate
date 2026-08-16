@@ -1,0 +1,58 @@
+digraph rhino_gap {
+  rankdir=LR;
+  bgcolor="#ffffff";
+  fontname="Helvetica";
+  node [fontname="Helvetica", shape=box, style="rounded,filled", fontsize=11];
+  edge [fontname="Helvetica", fontsize=10, color="#666666"];
+
+  label="What v8 needs vs. what rhino3dm (pip-installable, Linux-native) actually has\nconfirmed by dir() on the installed rhino3dm 8.32.0 package, not assumed";
+  labelloc=t;
+  fontsize=15;
+
+  subgraph cluster_need {
+    label="v8 calls (RhinoCommon / Rhino-app only)";
+    style="rounded"; color="#cc6666"; fontsize=12;
+    n1 [label="Curve.CreateInterpolatedCurve", fillcolor="#fbe3e3"];
+    n2 [label="Brep.CreateFromLoft", fillcolor="#fbe3e3"];
+    n3 [label="Brep.CreatePlanarBreps", fillcolor="#fbe3e3"];
+    n4 [label="Brep.CreateFromOffsetFace", fillcolor="#fbe3e3"];
+    n5 [label="Intersection.CurveLine", fillcolor="#fbe3e3"];
+    n6 [label="SweepOneRail", fillcolor="#fbe3e3"];
+    n7 [label="scriptcontext.doc\n(app document, not a kernel op)", fillcolor="#fbe3e3"];
+  }
+
+  subgraph cluster_have {
+    label="rhino3dm 8.32.0 (confirmed present)";
+    style="rounded"; color="#4a8f5c"; fontsize=12;
+    h1 [label="Mesh (Vertices.Add, Faces.AddFace)", fillcolor="#e3f3e6"];
+    h2 [label="File3dm (.3dm read/write)", fillcolor="#e3f3e6"];
+    h3 [label="Intersection: LineLine, LineCircle,\nLinePlane, LineSphere, PlanePlane, ...\n(no CurveLine)", fillcolor="#e3f3e6"];
+  }
+
+  subgraph cluster_surrogate {
+    label="surrogate/ replacement used instead";
+    style="rounded"; color="#4a6f9f"; fontsize=12;
+    s1 [label="ring_points() sampled polygon\n(geometry.py)", fillcolor="#e3ecf6"];
+    s2 [label="ring_strip() quad strip\n(mesh.py)", fillcolor="#e3ecf6"];
+    s3 [label="fan_disc() triangle fan\n(mesh.py)", fillcolor="#e3ecf6"];
+    s4 [label="inward-displaced shell\n(residential.py)", fillcolor="#e3ecf6"];
+    s5 [label="actual_radius_on_ray()\nanalytic ray/segment intersect\n(geometry.py)", fillcolor="#e3ecf6"];
+    s6 [label="explicit climb/landing/turn\npoint construction (ramp.py)", fillcolor="#e3ecf6"];
+    s7 [label="in-process Python objects\n(no live document needed)", fillcolor="#e3ecf6"];
+  }
+
+  n1 -> s1;
+  n2 -> s2;
+  n3 -> s3;
+  n4 -> s4;
+  n5 -> s5;
+  n6 -> s6;
+  n7 -> s7;
+
+  h1 -> s2 [style=dashed, label="used by"];
+  h1 -> s3 [style=dashed];
+  h2 -> "output/*.3dm" [style=dashed];
+  h3 -> s5 [style=dashed, label="not used directly --\nsegment math instead"];
+
+  "output/*.3dm" [shape=folder, fillcolor="#f5f5f5"];
+}

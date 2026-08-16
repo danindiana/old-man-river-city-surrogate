@@ -1,0 +1,68 @@
+digraph pipeline_overview {
+  rankdir=TB;
+  bgcolor="#ffffff";
+  fontname="Helvetica";
+  node [fontname="Helvetica", shape=box, style="rounded,filled", color="#888888", fontsize=12];
+  edge [fontname="Helvetica", fontsize=10, color="#666666"];
+
+  label="Old Man River City surrogate -- build pipeline (scripts/run_surrogate.py)";
+  labelloc=t;
+  fontsize=16;
+
+  preset [label="FULLER_HYBRID_PRESET\n(source/fullers_hybrid_option_b.py)", fillcolor="#fdf3d7"];
+  preflight [label="preflight_fuller_hybrid()\npure-arithmetic checks\n(no Rhino, no surrogate)", fillcolor="#fdf3d7"];
+  validate [label="geometry.validate()\nported verbatim from v8", fillcolor="#e4f0e8"];
+
+  subgraph cluster_geom {
+    label="surrogate/geometry.py";
+    style="rounded"; color="#aac9b8"; fontsize=11;
+    radii [label="compute_level_radii()\nradial_profile weighting", fillcolor="#e4f0e8"];
+    wobble [label="WobbleField\nfixed-phase sin(3.), sin(7.)", fillcolor="#e4f0e8"];
+    rings [label="ring_points()\nsampled polygon boundary", fillcolor="#e4f0e8"];
+    raycast [label="actual_radius_on_ray()\nanalytic ray/segment intersect", fillcolor="#e4f0e8"];
+  }
+
+  subgraph cluster_mesh {
+    label="surrogate/terraces.py + mesh.py";
+    style="rounded"; color="#a9c2dd"; fontsize=11;
+    terraces [label="build_terrace_domain()\ntread + riser quad strips", fillcolor="#e3ecf6"];
+    floor [label="build_central_floor()\ntriangle fan", fillcolor="#e3ecf6"];
+    checkrings [label="build_check_rings()\nfine-res rings, sub-mm sagitta\n(containment ray-casts only)", fillcolor="#e3ecf6"];
+  }
+
+  subgraph cluster_ramp {
+    label="surrogate/ramp.py";
+    style="rounded"; color="#e3b8b8"; fontsize=11;
+    ramp [label="build_switchback_and_ribbon()\nclimb + landing + turnaround", fillcolor="#fbe7e7"];
+    checks [label="containment + grade + monotonic\nchecks (CHECK_TOL, per-segment)", fillcolor="#fbe7e7"];
+    ribbon [label="ribbon_strip()\nleft/right road-edge quads", fillcolor="#fbe7e7"];
+  }
+
+  residential [label="surrogate/residential.py\ninward-displaced shell\n(residential_depth, off by default)", fillcolor="#f0e0f0"];
+
+  export_obj [label="surrogate/export.py\nwrite_obj() / write_3dm()", fillcolor="#fdf3d7"];
+  output [label="output/*.obj, *.3dm", fillcolor="#f5f5f5", shape=folder];
+
+  render_blender [label="scripts/render_scene.py\nscripts/render_extra.py\n(Blender headless)", fillcolor="#dcecff"];
+  render_mpl [label="scripts/render_section_diagram.py\n(matplotlib, no Rhino/Blender)", fillcolor="#dcecff"];
+  renders [label="output/renders/*.png", fillcolor="#f5f5f5", shape=folder];
+
+  preset -> preflight -> validate;
+  validate -> radii -> wobble -> rings -> raycast;
+  raycast -> terraces;
+  raycast -> checkrings;
+  terraces -> floor;
+  checkrings -> ramp;
+  ramp -> checks -> ribbon;
+  terraces -> residential [label="riser point pairs"];
+
+  terraces -> export_obj;
+  floor -> export_obj;
+  residential -> export_obj;
+  ribbon -> export_obj;
+  export_obj -> output;
+
+  output -> render_blender -> renders;
+  export_obj -> render_mpl [label="path_pts + level radii\n(in-process, not via OBJ)"];
+  render_mpl -> renders;
+}

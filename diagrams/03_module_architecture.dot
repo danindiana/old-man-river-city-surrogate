@@ -1,0 +1,49 @@
+digraph module_architecture {
+  rankdir=BT;
+  bgcolor="#ffffff";
+  fontname="Helvetica";
+  node [fontname="Helvetica", shape=box, style="rounded,filled", color="#888888", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#666666"];
+
+  label="surrogate/ package -- module dependency graph";
+  labelloc=t;
+  fontsize=15;
+
+  geometry [label="geometry.py\nradius_factor, compute_level_radii,\nWobbleField, ring_points,\nactual_radius_on_ray, CHECK_TOL,\nsuggested_ring_n, containment/grade checks", fillcolor="#e4f0e8"];
+  mesh [label="mesh.py\nMesh, ring_strip,\nfan_disc, ribbon_strip", fillcolor="#fdf3d7"];
+
+  terraces [label="terraces.py\nbuild_terrace_domain,\nbuild_check_rings,\nbuild_central_floor", fillcolor="#e3ecf6"];
+  ramp [label="ramp.py\nbuild_switchback_and_ribbon", fillcolor="#fbe7e7"];
+  residential [label="residential.py\nbuild_residential_massing", fillcolor="#f0e0f0"];
+  export [label="export.py\nwrite_obj, write_3dm", fillcolor="#fdf3d7"];
+
+  run_surrogate [label="scripts/run_surrogate.py\nbuild_fuller_hybrid_surrogate()", fillcolor="#ffffff", peripheries=2];
+  run_preflight [label="scripts/run_preflight.py", fillcolor="#ffffff"];
+
+  render_scene [label="scripts/render_scene.py", fillcolor="#dcecff"];
+  render_extra [label="scripts/render_extra.py\n(imports render_scene)", fillcolor="#dcecff"];
+  render_section [label="scripts/render_section_diagram.py\n(imports run_surrogate)", fillcolor="#dcecff"];
+
+  rhino_stub [label="rhino_stub/Rhino/\nimport-only placeholder\n(lets source/*.py import\noutside Rhino)", fillcolor="#f5f5f5", shape=folder];
+  source [label="source/*.py\nunmodified v8 + preset\n(FULLER_HYBRID_PRESET,\npreflight_fuller_hybrid)", fillcolor="#f5f5f5", shape=folder];
+
+  terraces -> geometry;
+  terraces -> mesh;
+  ramp -> geometry;
+  ramp -> mesh;
+  residential -> mesh;
+
+  run_surrogate -> terraces;
+  run_surrogate -> ramp;
+  run_surrogate -> residential;
+  run_surrogate -> export;
+  run_surrogate -> source [label="FULLER_HYBRID_PRESET"];
+  run_surrogate -> rhino_stub [style=dashed, label="sys.path only"];
+
+  run_preflight -> source;
+  run_preflight -> rhino_stub [style=dashed, label="sys.path only"];
+
+  render_extra -> render_scene;
+  render_section -> run_surrogate;
+  render_section -> geometry;
+}

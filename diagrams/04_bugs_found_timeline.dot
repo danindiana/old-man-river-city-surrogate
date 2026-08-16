@@ -1,0 +1,63 @@
+digraph bugs_timeline {
+  rankdir=TB;
+  bgcolor="#ffffff";
+  fontname="Helvetica";
+  node [fontname="Helvetica", shape=box, style="rounded,filled", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#666666"];
+
+  label="Problems hit along the way, in the order they happened";
+  labelloc=t;
+  fontsize=15;
+
+  subgraph cluster_1 {
+    label="1. Wrong claim about Rhino on Linux";
+    style="rounded"; color="#cc8844"; fontsize=11;
+    p1 [label="Assumed: no Rhino tooling\nat all works on Linux", fillcolor="#fdecd7"];
+    d1 [label="User corrected: rhino3dm ships\nofficial manylinux wheels.\npip install rhino3dm -- works.", fillcolor="#fdecd7"];
+    f1 [label="Real limit found via dir():\nrhino3dm is the free OpenNURBS\nkernel, missing v8's loft/offset/\nintersection ops (see diagram 02)", fillcolor="#e3f3e6"];
+    p1 -> d1 -> f1;
+  }
+
+  subgraph cluster_2 {
+    label="2. Containment check failed at Fuller scale";
+    style="rounded"; color="#cc6666"; fontsize=11;
+    p2 [label="run_surrogate.py: RuntimeError\n\"climb level 0 out of band\"\nr exceeds hi by ~0.05m, growing", fillcolor="#fbe3e3"];
+    d2 [label="Reproduced with wobble=0 AND\nv8's own default preset --\nnot wobble-specific, not a\ntranslation bug", fillcolor="#fbe3e3"];
+    diag2 [label="Root cause: 96-vertex ring polygon\nhas chord sagitta ~0.4m at 804m\nradius. v8's Intersection.CurveLine\nqueried an exact NURBS curve;\nour ray-cast queries a polygon --\nv8's 1e-6 tolerance assumed zero\ndiscretization error.", fillcolor="#fbe3e3"];
+    f2 [label="Fixed: suggested_ring_n() sizes a\nseparate fine check-ring per radius\n(sub-mm sagitta) used only for\ncontainment ray-casts; CHECK_TOL=1cm\nreplaces the unrealistic 1e-6", fillcolor="#e3f3e6"];
+    p2 -> d2 -> diag2 -> f2;
+  }
+
+  subgraph cluster_3 {
+    label="3. First Blender render: blank";
+    style="rounded"; color="#6688cc"; fontsize=11;
+    p3 [label="01_top_plan.png: solid\nbackground color, nothing visible", fillcolor="#e3ecf6"];
+    diag3 [label="Blender's default camera\nclip_end = 100m; scene spans\n~1600m (site_radius 804.672m)", fillcolor="#e3ecf6"];
+    f3 [label="Fixed: explicit clip_start/clip_end\non every camera in render_scene.py", fillcolor="#e3f3e6"];
+    p3 -> diag3 -> f3;
+  }
+
+  subgraph cluster_4 {
+    label="4. Second render: thin wedge, not a disc";
+    style="rounded"; color="#6688cc"; fontsize=11;
+    p4 [label="Top-down view showed a squashed\nhorizontal sliver instead of\na circular crater", fillcolor="#e3ecf6"];
+    diag4a [label="Ruled out: to_track_quat()\ninstability at straight-down --\nfixed via explicit rotation_euler,\nsame result", fillcolor="#e3ecf6"];
+    diag4b [label="Actual cause: bpy.ops.import_scene.obj\ndefaults to Y-up; our OBJ is Z-up\n(elevation on Z) -- silently\nrotated 90 degrees on import", fillcolor="#e3ecf6"];
+    f4 [label="Fixed: axis_forward=\"-Y\",\naxis_up=\"Z\" on import", fillcolor="#e3f3e6"];
+    p4 -> diag4a -> diag4b -> f4;
+  }
+
+  subgraph cluster_5 {
+    label="5. \"Section cutaway\" render: no visible cut";
+    style="rounded"; color="#8866aa"; fontsize=11;
+    p5 [label="Boolean-difference a duplicate\nagainst a half-space cube --\nrender looked identical, uncut", fillcolor="#f0e0f0"];
+    diag5 [label="This model is a shell/loft surface\n(zero thickness), same as v8's own\nBreps -- no solid interior for a\nboolean modifier to reveal\n(v8 NOTES item 4)", fillcolor="#f0e0f0"];
+    f5 [label="Replaced with a 2D r-vs-z radial\nsection (matplotlib): the honest\nequivalent for a shell model,\nshows ramp path tracking the\nterrace step profile", fillcolor="#e3f3e6"];
+    p5 -> diag5 -> f5;
+  }
+
+  f1 -> p2 [style=invis];
+  f2 -> p3 [style=invis];
+  f3 -> p4 [style=invis];
+  f4 -> p5 [style=invis];
+}
