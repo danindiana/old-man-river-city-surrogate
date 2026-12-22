@@ -1,26 +1,38 @@
 #!/usr/bin/env python3
 """Run fullers_hybrid_option_b.py's pure-arithmetic preflight check
-without Rhino. old_man_river_terraces_v8.py's module-level
-`import Rhino.Geometry as rg` only needs to resolve, never get called
-for real, for preflight_fuller_hybrid() to run -- rhino_stub/ provides
-that import-only placeholder.
+outside Rhino. This machine has no Rhino/rhino3dm, so the geometry
+construction in old_man_river_terraces_v8.py cannot run here -- but
+its module-level `import Rhino.Geometry as rg` only needs to resolve,
+never get called for real, for preflight_fuller_hybrid() to run.
+rhino_stub/ provides that import-only placeholder.
 
-The actual RhinoCommon geometry construction (`omr.run(...)`) still
-requires Rhino's Python editor, per source/HANDOFF_README.txt. See
-scripts/run_surrogate.py for the Linux-native mesh equivalent.
+Actual geometry construction still requires Rhino's Python editor
+per README.txt.
 """
-import sys
 import os
+import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(REPO_ROOT, "rhino_stub"))
-sys.path.insert(0, os.path.join(REPO_ROOT, "source"))
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
-import fullers_hybrid_option_b as fh
+from surrogate import preset as preset_mod  # noqa: E402
 
-result = fh.preflight_fuller_hybrid(fh.FULLER_HYBRID_PRESET)
 
-print("Fuller hybrid preflight: PASS")
-for k, v in result.items():
-    print(f"  {k:28s} = {v:.6f}")
+def run_preflight(preset=None):
+    """Run the pure-Python Fuller hybrid preflight check and return its metrics."""
+    fh = preset_mod.load_fuller_hybrid()
+    target = fh.FULLER_HYBRID_PRESET if preset is None else preset
+    return fh.preflight_fuller_hybrid(target)
+
+
+def main():
+    result = run_preflight()
+    print("Fuller hybrid preflight: PASS")
+    for k, v in result.items():
+        print(f"  {k:28s} = {v:.6f}")
+    return result
+
+
+if __name__ == "__main__":
+    main()

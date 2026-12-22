@@ -32,8 +32,10 @@ def _road_r_at(nominal_r, ang, field, edge_clearance, road_width):
 
 
 def _edge_points_for(pts, road_width):
-    out = []
     n = len(pts)
+    if n < 2:
+        raise ValueError(f"_edge_points_for requires at least 2 points (got {n})")
+    out = []
     for i in range(n):
         if i == 0:
             tx, ty = pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]
@@ -52,11 +54,21 @@ def _edge_points_for(pts, road_width):
 
 
 def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
-                                 grade_tolerance, road_width, edge_clearance,
-                                 turnaround_radius, dwell_turn_fraction, field,
-                                 climb_steps=24, dwell_steps=12, turn_steps=12,
-                                 join_tol=1e-6):
-    cx, cy, _ = center_pt
+                                grade_tolerance, road_width, edge_clearance,
+                                turnaround_radius, dwell_turn_fraction, field,
+                                climb_steps=24, dwell_steps=12, turn_steps=12,
+                                join_tol=1e-6, surface_z_offset=0.0):
+    n_levels = len(ext_rings)
+    if n_levels < 2:
+        raise ValueError("ext_rings must contain at least 2 levels")
+    if max_ramp_grade <= 0.0 or not math.isfinite(max_ramp_grade):
+        raise ValueError("max_ramp_grade must be a finite number > 0")
+    if road_width <= 0.0 or not math.isfinite(road_width):
+        raise ValueError("road_width must be a finite number > 0")
+    if climb_steps < 1 or dwell_steps < 1 or turn_steps < 1:
+        raise ValueError("climb_steps, dwell_steps, and turn_steps must be >= 1")
+
+    cx, cy, cz = center_pt
 
     def road_r_at(nominal_r, ang):
         return _road_r_at(nominal_r, ang, field, edge_clearance, road_width)
@@ -66,7 +78,11 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
     all_left, all_right = [], []
 
     def accumulate(left_pt, right_pt):
-        if all_left and math.dist(left_pt, all_left[-1]) < 1e-9:
+        if (
+            all_left
+            and math.dist(left_pt, all_left[-1]) < 1e-9
+            and math.dist(right_pt, all_right[-1]) < 1e-9
+        ):
             return
         all_left.append(left_pt)
         all_right.append(right_pt)
@@ -75,15 +91,13 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
     current_z = ext_rings[0][2]
     current_r = road_r_at(ext_rings[0][1], current_ang)
 
-    n_levels = len(ext_rings)
-
     for i in range(n_levels - 1):
         outer_ring_i, nominal_r_i, z_i, inner_ring_i, inner_r_i = ext_rings[i]
         outer_ring_ip1, nominal_r_ip1, z_ip1, inner_ring_ip1, inner_r_ip1 = ext_rings[i + 1]
         rise = z_ip1 - z_i
         direction = 1.0 if (i % 2 == 0) else -1.0
 
-        min_run = rise / max_ramp_grade
+        min_run = abs(rise) / max_ramp_grade
         end_ang_estimate = current_ang + direction * (min_run / max(current_r, 1e-6))
         end_r = road_r_at(nominal_r_ip1, end_ang_estimate)
         avg_r = 0.5 * (current_r + end_r)
@@ -96,41 +110,32 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
         for s in range(climb_steps + 1):
             u = float(s) / climb_steps
             ang = current_ang + direction * u * sweep_ang
-            z = z_i + u * rise
+            z = cz + z_i + u * rise
             r = start_r + u * (end_r - start_r)
             climb_pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang), z))
 
-        geo.verify_climb_monotonic(climb_pts, z_i, z_ip1, rise)
+        geo.verify_climb_monotonic(climb_pts, cz + z_i, cz + z_ip1, rise)
 
         for pt in climb_pts:
-            u = (pt[2] - z_i) / rise if abs(rise) > 1e-9 else 0.0
-            u = min(max(u, 0.0), 1.0)
-            dx, dy = pt[0] - cx, pt[1] - cy
-            ang = math.atan2(dy, dx)
-            outer_a = (1 - u) * geo.actual_radius_on_ray(outer_ring_i, center_pt, ang, nominal_r_i) \
-                + u * geo.actual_radius_on_ray(outer_ring_ip1, center_pt, ang, nominal_r_ip1)
-            inner_a = (1 - u) * geo.actual_radius_on_ray(inner_ring_i, center_pt, ang, inner_r_i) \
-                + u * geo.actual_radius_on_ray(inner_ring_ip1, center_pt, ang, inner_r_ip1)
-            r = math.hypot(dx, dy)
-            lo, hi = geo.band_bounds_actual(inner_a, outer_a, edge_clearance, road_width)
-            if not (lo - geo.CHECK_TOL <= r <= hi + geo.CHECK_TOL):
-                raise RuntimeError(
-                    "climb level %d out of band at u=%.2f: r=%.3f "
-                    "allowed=[%.3f, %.3f]" % (i, u, r, lo, hi)
-                )
+            geo.check_climb_centerline_point(
+                pt, center_pt, z_i, z_ip1, rise,
+                outer_ring_i, nominal_r_i, outer_ring_ip1, nominal_r_ip1,
+                inner_ring_i, inner_r_i, inner_ring_ip1, inner_r_ip1,
+                edge_clearance, road_width, "climb level %d" % i,
+            )
 
         for left_pt, right_pt in _edge_points_for(climb_pts, road_width):
             geo.check_climb_edge_point(
                 left_pt, center_pt, z_i, z_ip1, rise,
                 outer_ring_i, nominal_r_i, outer_ring_ip1, nominal_r_ip1,
                 inner_ring_i, inner_r_i, inner_ring_ip1, inner_r_ip1,
-                edge_clearance, "climb level %d" % i
+                edge_clearance, "climb level %d" % i,
             )
             geo.check_climb_edge_point(
                 right_pt, center_pt, z_i, z_ip1, rise,
                 outer_ring_i, nominal_r_i, outer_ring_ip1, nominal_r_ip1,
                 inner_ring_i, inner_r_i, inner_ring_ip1, inner_r_ip1,
-                edge_clearance, "climb level %d" % i
+                edge_clearance, "climb level %d" % i,
             )
             accumulate(left_pt, right_pt)
 
@@ -140,6 +145,7 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
         current_ang = end_ang
         current_r = end_r
         current_z = z_ip1
+        world_z = cz + current_z
 
         dwell_ang = 2.0 * math.pi * dwell_turn_fraction
         landing_pts = []
@@ -147,21 +153,25 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
             u = float(s) / dwell_steps
             ang = current_ang + direction * u * dwell_ang
             r = road_r_at(nominal_r_ip1, ang)
-            landing_pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang), current_z))
+            landing_pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang), world_z))
 
         for pt in landing_pts:
             geo.check_point_centerline(
                 pt, center_pt, outer_ring_ip1, nominal_r_ip1,
                 inner_ring_ip1, inner_r_ip1, edge_clearance,
-                road_width, "landing level %d" % (i + 1)
+                road_width, "landing level %d" % (i + 1),
             )
         for left_pt, right_pt in _edge_points_for(landing_pts, road_width):
-            geo.check_flat_edge_point(left_pt, center_pt, outer_ring_ip1,
-                                       nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
-                                       edge_clearance, "landing level %d left" % (i + 1))
-            geo.check_flat_edge_point(right_pt, center_pt, outer_ring_ip1,
-                                       nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
-                                       edge_clearance, "landing level %d right" % (i + 1))
+            geo.check_flat_edge_point(
+                left_pt, center_pt, outer_ring_ip1,
+                nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
+                edge_clearance, "landing level %d left" % (i + 1),
+            )
+            geo.check_flat_edge_point(
+                right_pt, center_pt, outer_ring_ip1,
+                nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
+                edge_clearance, "landing level %d right" % (i + 1),
+            )
             accumulate(left_pt, right_pt)
 
         segments.append(landing_pts)
@@ -173,8 +183,10 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
             Px = cx + current_r * math.cos(current_ang)
             Py = cy + current_r * math.sin(current_ang)
             radial_hat = (math.cos(current_ang), math.sin(current_ang))
-            end_pt = (Px - radial_hat[0] * 2.0 * turnaround_radius,
-                      Py - radial_hat[1] * 2.0 * turnaround_radius)
+            end_pt = (
+                Px - radial_hat[0] * 2.0 * turnaround_radius,
+                Py - radial_hat[1] * 2.0 * turnaround_radius,
+            )
 
             # semicircle: center = midpoint(P, end_pt), radius = turnaround_radius
             Cx = 0.5 * (Px + end_pt[0])
@@ -185,23 +197,29 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
             for s in range(turn_steps + 1):
                 u = float(s) / turn_steps
                 phi = base_ang + direction * math.pi * u
-                turn_pts.append((Cx + turnaround_radius * math.cos(phi),
-                                  Cy + turnaround_radius * math.sin(phi),
-                                  current_z))
+                turn_pts.append((
+                    Cx + turnaround_radius * math.cos(phi),
+                    Cy + turnaround_radius * math.sin(phi),
+                    world_z,
+                ))
 
             for pt in turn_pts:
                 geo.check_point_centerline(
                     pt, center_pt, outer_ring_ip1, nominal_r_ip1,
                     inner_ring_ip1, inner_r_ip1, edge_clearance,
-                    road_width, "turnaround level %d" % (i + 1)
+                    road_width, "turnaround level %d" % (i + 1),
                 )
             for left_pt, right_pt in _edge_points_for(turn_pts, road_width):
-                geo.check_flat_edge_point(left_pt, center_pt, outer_ring_ip1,
-                                           nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
-                                           edge_clearance, "turnaround level %d left" % (i + 1))
-                geo.check_flat_edge_point(right_pt, center_pt, outer_ring_ip1,
-                                           nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
-                                           edge_clearance, "turnaround level %d right" % (i + 1))
+                geo.check_flat_edge_point(
+                    left_pt, center_pt, outer_ring_ip1,
+                    nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
+                    edge_clearance, "turnaround level %d left" % (i + 1),
+                )
+                geo.check_flat_edge_point(
+                    right_pt, center_pt, outer_ring_ip1,
+                    nominal_r_ip1, inner_ring_ip1, inner_r_ip1,
+                    edge_clearance, "turnaround level %d right" % (i + 1),
+                )
                 accumulate(left_pt, right_pt)
 
             segments.append(turn_pts)
@@ -230,6 +248,19 @@ def build_switchback_and_ribbon(center_pt, ext_rings, max_ramp_grade,
 
     if len(all_left) < 2:
         raise RuntimeError("Ribbon mesh construction produced no faces")
-    ribbon_mesh = ribbon_strip(all_left, all_right)
+    if surface_z_offset != 0.0:
+        if (
+            isinstance(surface_z_offset, bool)
+            or not isinstance(surface_z_offset, (int, float))
+            or not math.isfinite(surface_z_offset)
+        ):
+            raise ValueError("surface_z_offset must be a finite number")
+        lift = float(surface_z_offset)
+        ribbon_left = [(x, y, z + lift) for x, y, z in all_left]
+        ribbon_right = [(x, y, z + lift) for x, y, z in all_right]
+    else:
+        ribbon_left = all_left
+        ribbon_right = all_right
+    ribbon_mesh = ribbon_strip(ribbon_left, ribbon_right)
 
     return path_pts, max_observed_grade, ribbon_mesh

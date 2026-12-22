@@ -9,19 +9,36 @@ says the ramp mesh is reference/diagnostic, not boolean-cut into the
 terrace mass) -- these renders answer "does the Fuller-scale crater
 and ramp look right", not architectural-render quality.
 """
-import sys
-import os
 import math
+import os
+import sys
 
 import bpy
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_HERE)
+for _p in (_HERE, _REPO_ROOT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from surrogate.render_utils import (  # noqa: E402
+    COLORS,
+    compute_bounds,
+    compute_scene_views,
+    parse_render_args,
+)
 
 
 def clear_scene():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
-    for block in list(bpy.data.meshes):
-        if block.users == 0:
-            bpy.data.meshes.remove(block)
+    for collection_name in ("meshes", "materials", "cameras", "lights"):
+        data_coll = getattr(bpy.data, collection_name, None)
+        if data_coll is None:
+            continue
+        for block in list(data_coll):
+            if block.users == 0:
+                data_coll.remove(block)
 
 
 def make_material(name, color):
@@ -34,45 +51,34 @@ def make_material(name, color):
     return mat
 
 
-COLORS = {
-    "ext_treads": (0.72, 0.68, 0.58),
-    "ext_risers": (0.55, 0.50, 0.42),
-    "int_treads": (0.60, 0.65, 0.62),
-    "int_risers": (0.45, 0.50, 0.47),
-    "central_floor": (0.35, 0.55, 0.45),
-    "residential_massing": (0.75, 0.35, 0.30),
-    "ramp_ribbon": (0.85, 0.15, 0.15),
-}
-
-
 def assign_materials():
+    cache = {}
     for obj in bpy.data.objects:
         if obj.type != "MESH":
             continue
         base_name = obj.name.split(".")[0]
-        color = COLORS.get(base_name, (0.6, 0.6, 0.6))
-        mat = make_material(base_name + "_mat", color)
+        mat = cache.get(base_name)
+        if mat is None:
+            color = COLORS.get(base_name, (0.6, 0.6, 0.6))
+            mat = make_material(base_name + "_mat", color)
+            cache[base_name] = mat
         obj.data.materials.clear()
         obj.data.materials.append(mat)
-
-
-def scene_bounds():
-    min_v = [math.inf, math.inf, math.inf]
-    max_v = [-math.inf, -math.inf, -math.inf]
-    for obj in bpy.data.objects:
-        if obj.type != "MESH":
-            continue
-        for corner in obj.bound_box:
-            world = obj.matrix_world @ bpy_vector(corner)
-            for i in range(3):
-                min_v[i] = min(min_v[i], world[i])
-                max_v[i] = max(max_v[i], world[i])
-    return min_v, max_v
 
 
 def bpy_vector(co):
     from mathutils import Vector
     return Vector(co)
+
+
+def scene_bounds():
+    corners = []
+    for obj in bpy.data.objects:
+        if obj.type != "MESH":
+            continue
+        for corner in obj.bound_box:
+            corners.append(obj.matrix_world @ bpy_vector(corner))
+    return compute_bounds(corners)
 
 
 def setup_lighting():
@@ -93,8 +99,24 @@ def setup_lighting():
         bg.inputs[1].default_value = 1.0
 
 
+def import_model(obj_path):
+    """Reset the Blender scene, import a Z-up OBJ, assign materials & light."""
+    clear_scene()
+    # Our OBJ is authored Z-up (elevation on Z), matching Blender's own
+    # native convention -- axis_forward/up here must say "no remap
+    # needed", not the importer's Y-up default, or the whole model gets
+    # rotated 90 degrees on import.
+    bpy.ops.import_scene.obj(
+        filepath=obj_path, split_mode="ON", axis_forward="-Y", axis_up="Z"
+    )
+    assign_materials()
+    setup_lighting()
+
+
 def add_camera(name, location, look_at=None, ortho=False, ortho_scale=None,
-                rotation_euler=None):
+               rotation_euler=None):
+    if rotation_euler is None and look_at is None:
+        raise ValueError("add_camera requires either look_at or rotation_euler")
     cam_data = bpy.data.cameras.new(name)
     cam_obj = bpy.data.objects.new(name, cam_data)
     bpy.context.collection.objects.link(cam_obj)
@@ -114,6 +136,8 @@ def add_camera(name, location, look_at=None, ortho=False, ortho_scale=None,
         cam_obj.rotation_euler = rotation_euler
     else:
         direction = bpy_vector(look_at) - bpy_vector(location)
+        if direction.length < 1e-9:
+            raise ValueError("Camera location and look_at must not coincide")
         rot_quat = direction.to_track_quat("-Z", "Y")
         cam_obj.rotation_euler = rot_quat.to_euler()
     return cam_obj
@@ -130,53 +154,37 @@ def render_to(path, camera_obj, resolution=(1600, 1200)):
     bpy.ops.render.render(write_still=True)
 
 
-def main():
-    argv = sys.argv
-    argv = argv[argv.index("--") + 1:] if "--" in argv else argv
-    obj_path, out_dir = argv[0], argv[1]
+def main(argv=None):
+    obj_path, out_dir = parse_render_args(sys.argv if argv is None else argv)
     os.makedirs(out_dir, exist_ok=True)
 
-    clear_scene()
-    # Our OBJ is authored Z-up (elevation on Z), matching Blender's own
-    # native convention -- axis_forward/up here must say "no remap
-    # needed", not the importer's Y-up default, or the whole model gets
-    # rotated 90 degrees on import.
-    bpy.ops.import_scene.obj(filepath=obj_path, split_mode="ON",
-                              axis_forward="-Y", axis_up="Z")
-
-    assign_materials()
-    setup_lighting()
-
+    import_model(obj_path)
     min_v, max_v = scene_bounds()
-    cx = 0.5 * (min_v[0] + max_v[0])
-    cy = 0.5 * (min_v[1] + max_v[1])
-    cz = 0.5 * (min_v[2] + max_v[2])
-    span_x = max_v[0] - min_v[0]
-    span_y = max_v[1] - min_v[1]
-    span_z = max_v[2] - min_v[2]
-    diag = math.sqrt(span_x ** 2 + span_y ** 2) or 1.0
+    views = compute_scene_views(min_v, max_v)
 
-    # Top-down plan -- rotation_euler=(0,0,0) is Blender's native
-    # straight-down camera orientation (local -Z is world -Z).
-    top_cam = add_camera("TopCam", (cx, cy, max_v[2] + diag),
-                          ortho=True, ortho_scale=diag * 1.05,
-                          rotation_euler=(0.0, 0.0, 0.0))
+    top = views["top"]
+    top_cam = add_camera(
+        "TopCam",
+        top["location"],
+        ortho=top["ortho"],
+        ortho_scale=top["ortho_scale"],
+        rotation_euler=top["rotation_euler"],
+    )
     render_to(os.path.join(out_dir, "01_top_plan.png"), top_cam)
 
-    # Oblique 3/4
-    obl_dist = diag * 1.1
-    obl_loc = (cx + obl_dist * 0.7, cy - obl_dist * 0.7, max_v[2] + span_z * 1.5 + diag * 0.25)
-    obl_cam = add_camera("ObliqueCam", obl_loc, (cx, cy, cz))
-    obl_cam.data.lens = 35
+    obl = views["oblique"]
+    obl_cam = add_camera("ObliqueCam", obl["location"], obl["look_at"])
+    obl_cam.data.lens = obl["lens"]
     render_to(os.path.join(out_dir, "02_oblique.png"), obl_cam)
 
-    # Front elevation -- rotation_euler=(90deg,0,0) is Blender's native
-    # "front view" orientation (camera at -Y looking toward +Y).
-    front_dist = diag * 1.2
-    front_cam = add_camera("FrontCam", (cx, cy - front_dist, cz),
-                            ortho=True,
-                            ortho_scale=max(span_x, span_z * 1.4) * 1.1,
-                            rotation_euler=(math.radians(90.0), 0.0, 0.0))
+    front = views["front"]
+    front_cam = add_camera(
+        "FrontCam",
+        front["location"],
+        ortho=front["ortho"],
+        ortho_scale=front["ortho_scale"],
+        rotation_euler=front["rotation_euler"],
+    )
     render_to(os.path.join(out_dir, "03_front_elevation.png"), front_cam)
 
     print("RENDER_OK", out_dir)

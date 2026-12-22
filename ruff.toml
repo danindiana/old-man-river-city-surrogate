@@ -1,0 +1,3 @@
+# Exclude upstream Rhino scripts kept verbatim in source/ (or extracted/)
+# and generated output artifacts in output/ (or surrogate_out/).
+extend-exclude = ["source", "extracted", "output", "surrogate_out"]

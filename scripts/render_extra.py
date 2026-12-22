@@ -1,5 +1,5 @@
-"""Additional Blender headless renders: ramp close-up, half-section
-cutaway, and a ground-level "walking the ramp" shot.
+"""Additional Blender headless renders: ramp close-up and low chase-cam
+along the first switchback segments.
 
 Usage:
   blender --background --python render_extra.py -- <obj_path> <out_dir>
@@ -7,23 +7,24 @@ Usage:
 Reuses the scene setup helpers from render_scene.py (import, materials,
 lighting, clip planes, axis fix -- same bugs already fixed there).
 """
-import sys
 import os
-import math
+import sys
 
 import bpy
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from render_scene import (clear_scene, assign_materials, setup_lighting,
-                           add_camera, render_to, scene_bounds, bpy_vector)
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_HERE)
+for _p in (_HERE, _REPO_ROOT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-
-def import_model(obj_path):
-    clear_scene()
-    bpy.ops.import_scene.obj(filepath=obj_path, split_mode="ON",
-                              axis_forward="-Y", axis_up="Z")
-    assign_materials()
-    setup_lighting()
+from render_scene import add_camera, import_model, render_to  # noqa: E402
+from surrogate.render_utils import (  # noqa: E402
+    compute_closeup_view,
+    compute_flythrough_view,
+    extract_ribbon_centerline,
+    parse_render_args,
+)
 
 
 def ramp_centerline_points():
@@ -35,11 +36,7 @@ def ramp_centerline_points():
         return []
     mw = obj.matrix_world
     verts = [mw @ v.co for v in obj.data.vertices]
-    pts = []
-    for i in range(0, len(verts) - 1, 2):
-        l, r = verts[i], verts[i + 1]
-        pts.append(((l.x + r.x) / 2.0, (l.y + r.y) / 2.0, (l.z + r.z) / 2.0))
-    return pts
+    return extract_ribbon_centerline(verts)
 
 
 def render_ramp_closeup(out_dir):
@@ -53,19 +50,11 @@ def render_ramp_closeup(out_dir):
     # ~800m-radius circle, so including it makes "close-up" bounds as
     # big as the whole crater. Climb-only is ~50 ribbon vertices
     # (climb_steps+1 edge pairs).
-    n_focus = min(len(verts), 50)
-    focus = verts[:n_focus]
-    min_v = [min(v[i] for v in focus) for i in range(3)]
-    max_v = [max(v[i] for v in focus) for i in range(3)]
-    cx = 0.5 * (min_v[0] + max_v[0])
-    cy = 0.5 * (min_v[1] + max_v[1])
-    cz = 0.5 * (min_v[2] + max_v[2])
-    span = max(max_v[0] - min_v[0], max_v[1] - min_v[1]) or 10.0
-
-    dist = span * 1.4
-    loc = (cx - dist * 0.6, cy - dist * 0.6, cz + span * 0.6)
-    cam = add_camera("RampCloseCam", loc, (cx, cy, cz))
-    cam.data.lens = 45
+    view = compute_closeup_view(verts, max_focus_verts=50)
+    if view is None:
+        return
+    cam = add_camera("RampCloseCam", view["location"], view["look_at"])
+    cam.data.lens = view["lens"]
     render_to(os.path.join(out_dir, "04_ramp_closeup.png"), cam)
     bpy.data.objects.remove(cam, do_unlink=True)
 
@@ -80,25 +69,17 @@ def render_ramp_flythrough(out_dir):
     to clear the geometry gives a legible view of the switchback
     rhythm instead."""
     pts = ramp_centerline_points()
-    if len(pts) < 100:
+    view = compute_flythrough_view(pts, start_idx=10, look_ahead=90, height=15.0)
+    if view is None:
         return
-    i = 10
-    j = min(i + 90, len(pts) - 1)
-    height = 15.0
-    p0 = pts[i]
-    p1 = pts[j]
-    loc = (p0[0], p0[1], p0[2] + height)
-    look = (p1[0], p1[1], p1[2])
-    cam = add_camera("FlythroughCam", loc, look)
-    cam.data.lens = 28
+    cam = add_camera("FlythroughCam", view["location"], view["look_at"])
+    cam.data.lens = view["lens"]
     render_to(os.path.join(out_dir, "06_ramp_flythrough.png"), cam)
     bpy.data.objects.remove(cam, do_unlink=True)
 
 
-def main():
-    argv = sys.argv
-    argv = argv[argv.index("--") + 1:] if "--" in argv else argv
-    obj_path, out_dir = argv[0], argv[1]
+def main(argv=None):
+    obj_path, out_dir = parse_render_args(sys.argv if argv is None else argv)
     os.makedirs(out_dir, exist_ok=True)
 
     import_model(obj_path)

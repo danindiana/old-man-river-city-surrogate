@@ -28,19 +28,36 @@ WOBBLE_A, WOBBLE_B = 0.03, 0.015
 CHECK_TOL = 0.01  # 1 cm
 
 
+def _is_finite_number(val):
+    return (
+        not isinstance(val, bool)
+        and isinstance(val, (int, float))
+        and math.isfinite(val)
+    )
+
+
+def _is_int(val):
+    return not isinstance(val, bool) and isinstance(val, int)
+
+
 def suggested_ring_n(radius, target_sagitta=0.001, min_n=96):
     """Vertex count so a regular n-gon inscribed at this radius has
     chord sagitta <= target_sagitta (default 1 mm). sagitta ~= R*dtheta^2/8."""
-    import math as _m
-    if radius <= 0:
+    if not _is_finite_number(radius):
+        raise ValueError("radius must be a finite number")
+    if not _is_finite_number(target_sagitta) or target_sagitta <= 0.0:
+        raise ValueError("target_sagitta must be a finite number > 0")
+    if not _is_int(min_n) or min_n < 3:
+        raise ValueError("min_n must be an integer >= 3")
+    if radius <= 0.0:
         return min_n
-    dtheta = _m.sqrt(8.0 * target_sagitta / radius)
-    n = int(_m.ceil(2.0 * _m.pi / dtheta))
+    dtheta = math.sqrt(8.0 * target_sagitta / radius)
+    n = int(math.ceil(2.0 * math.pi / dtheta))
     return max(min_n, n)
 
 
 # ---------------------------------------------------------------
-# VALIDATION -- verbatim port, no Rhino dependency in the original
+# VALIDATION -- verbatim port + finite-number guards
 # ---------------------------------------------------------------
 
 def validate(level_count, interior_level_count, site_radius,
@@ -50,10 +67,35 @@ def validate(level_count, interior_level_count, site_radius,
              grade_tolerance, dwell_turn_fraction, wobble,
              radial_profile, residential_depth):
     errs = []
-    if level_count < 2:
-        errs.append("level_count must be >= 2")
-    if interior_level_count < 2:
-        errs.append("interior_level_count must be >= 2")
+
+    if not _is_int(level_count) or level_count < 2:
+        errs.append("level_count must be an integer >= 2")
+    if not _is_int(interior_level_count) or interior_level_count < 2:
+        errs.append("interior_level_count must be an integer >= 2")
+
+    numeric_params = (
+        ("site_radius", site_radius),
+        ("crater_rim_radius", crater_rim_radius),
+        ("central_floor_radius", central_floor_radius),
+        ("crater_depth", crater_depth),
+        ("interior_depth", interior_depth),
+        ("terrace_tread_depth", terrace_tread_depth),
+        ("road_width", road_width),
+        ("edge_clearance", edge_clearance),
+        ("turnaround_radius", turnaround_radius),
+        ("max_ramp_grade", max_ramp_grade),
+        ("grade_tolerance", grade_tolerance),
+        ("dwell_turn_fraction", dwell_turn_fraction),
+        ("wobble", wobble),
+        ("residential_depth", residential_depth),
+    )
+    non_finite = [name for name, val in numeric_params if not _is_finite_number(val)]
+    if non_finite:
+        errs.append(
+            "non-finite or non-numeric parameter(s): " + ", ".join(non_finite)
+        )
+        raise ValueError("Old Man River generator input error(s): " + "; ".join(errs))
+
     if not (site_radius > crater_rim_radius > 0):
         errs.append("require site_radius > crater_rim_radius > 0")
     if central_floor_radius < 0:
@@ -66,7 +108,7 @@ def validate(level_count, interior_level_count, site_radius,
         errs.append("interior_depth must be > 0")
     if crater_depth - interior_depth < 0:
         errs.append("interior_depth exceeds crater_depth: central floor "
-                     "would sit below site datum (z<0)")
+                    "would sit below site datum (z<0)")
     if terrace_tread_depth <= 0:
         errs.append("terrace_tread_depth must be > 0")
     if road_width <= 0:
@@ -113,19 +155,30 @@ def validate(level_count, interior_level_count, site_radius,
 # ---------------------------------------------------------------
 
 def radius_factor(t, profile):
+    if profile not in ALLOWED_PROFILES:
+        raise ValueError("radial_profile must be one of %s" % (ALLOWED_PROFILES,))
     if profile == "linear":
         return 1.0 - t
-    elif profile == "ease_in":
+    if profile == "ease_in":
         return (1.0 - t) ** 2
-    elif profile == "ease_out":
+    if profile == "ease_out":
         return 1.0 - t ** 2
-    else:
-        smooth = t * t * (3 - 2 * t)
-        return 1.0 - smooth
+    smooth = t * t * (3 - 2 * t)
+    return 1.0 - smooth
 
 
 def compute_level_radii(low_radius, high_radius, level_count,
-                         tread_depth, radial_profile):
+                        tread_depth, radial_profile):
+    if not _is_int(level_count) or level_count < 2:
+        raise ValueError("level_count must be an integer >= 2")
+    if not (_is_finite_number(low_radius) and _is_finite_number(high_radius)
+            and _is_finite_number(tread_depth)):
+        raise ValueError("low_radius, high_radius, and tread_depth must be finite")
+    if tread_depth < 0.0:
+        raise ValueError("tread_depth must be >= 0")
+    if radial_profile not in ALLOWED_PROFILES:
+        raise ValueError("radial_profile must be one of %s" % (ALLOWED_PROFILES,))
+
     n_intervals = level_count - 1
     total_run = abs(low_radius - high_radius)
     min_required = n_intervals * tread_depth
@@ -134,7 +187,7 @@ def compute_level_radii(low_radius, high_radius, level_count,
             "radial run %.3f cannot fit %d intervals at tread_depth %.3f "
             "(needs >= %.3f)." % (total_run, n_intervals, tread_depth, min_required)
         )
-    extra_total = total_run - min_required
+    extra_total = max(total_run - min_required, 0.0)
     weights = []
     for i in range(n_intervals):
         t0 = float(i) / n_intervals
@@ -159,6 +212,9 @@ def compute_level_radii(low_radius, high_radius, level_count,
 
 class WobbleField(object):
     def __init__(self, wobble, phase3=0.0, phase7=1.3):
+        if not (_is_finite_number(wobble) and _is_finite_number(phase3)
+                and _is_finite_number(phase7)):
+            raise ValueError("WobbleField parameters must be finite numbers")
         self.wobble = wobble
         self.phase3 = phase3
         self.phase7 = phase7
@@ -185,6 +241,12 @@ class WobbleField(object):
 # ---------------------------------------------------------------
 
 def ring_points(center_pt, radius, height, field, n=96):
+    if not _is_int(n) or n < 3:
+        raise ValueError("ring vertex count n must be an integer >= 3")
+    if not (_is_finite_number(radius) and _is_finite_number(height)):
+        raise ValueError("radius and height must be finite numbers")
+    if radius < 0.0:
+        raise ValueError("radius must be >= 0")
     cx, cy, cz = center_pt
     pts = []
     for i in range(n):
@@ -203,9 +265,13 @@ def ring_points(center_pt, radius, height, field, n=96):
 # ---------------------------------------------------------------
 
 def actual_radius_on_ray(ring_pts, center_pt, ang, nominal_guess):
+    n = len(ring_pts)
+    if n < 3:
+        raise ValueError("ring_pts must contain at least 3 vertices")
+    if not (_is_finite_number(ang) and _is_finite_number(nominal_guess)):
+        raise ValueError("ang and nominal_guess must be finite numbers")
     cx, cy, _ = center_pt
     dx, dy = math.cos(ang), math.sin(ang)
-    n = len(ring_pts)
     candidates = []
     for i in range(n):
         p1 = ring_pts[i]
@@ -240,9 +306,28 @@ def band_bounds_actual(inner_actual, outer_actual, edge_clearance, road_width):
     return lo, hi
 
 
+def _climb_interpolated_radii(pt, center_pt, z_i, rise,
+                              outer_ring_i, outer_nominal_i,
+                              outer_ring_ip1, outer_nominal_ip1,
+                              inner_ring_i, inner_nominal_i,
+                              inner_ring_ip1, inner_nominal_ip1):
+    dx, dy = pt[0] - center_pt[0], pt[1] - center_pt[1]
+    r = math.hypot(dx, dy)
+    ang = math.atan2(dy, dx)
+    rel_z = pt[2] - center_pt[2]
+    u = (rel_z - z_i) / rise if abs(rise) > 1e-9 else 0.0
+    u = min(max(u, 0.0), 1.0)
+
+    outer_a = (1.0 - u) * actual_radius_on_ray(outer_ring_i, center_pt, ang, outer_nominal_i) \
+        + u * actual_radius_on_ray(outer_ring_ip1, center_pt, ang, outer_nominal_ip1)
+    inner_a = (1.0 - u) * actual_radius_on_ray(inner_ring_i, center_pt, ang, inner_nominal_i) \
+        + u * actual_radius_on_ray(inner_ring_ip1, center_pt, ang, inner_nominal_ip1)
+    return r, ang, u, inner_a, outer_a
+
+
 def check_point_centerline(pt, center_pt, outer_ring, outer_nominal,
-                            inner_ring, inner_nominal, edge_clearance,
-                            road_width, label):
+                           inner_ring, inner_nominal, edge_clearance,
+                           road_width, label):
     dx, dy = pt[0] - center_pt[0], pt[1] - center_pt[1]
     r = math.hypot(dx, dy)
     ang = math.atan2(dy, dx)
@@ -257,7 +342,7 @@ def check_point_centerline(pt, center_pt, outer_ring, outer_nominal,
 
 
 def check_flat_edge_point(pt, center_pt, outer_ring, outer_nominal,
-                           inner_ring, inner_nominal, edge_clearance, label):
+                          inner_ring, inner_nominal, edge_clearance, label):
     dx, dy = pt[0] - center_pt[0], pt[1] - center_pt[1]
     r = math.hypot(dx, dy)
     ang = math.atan2(dy, dx)
@@ -272,23 +357,38 @@ def check_flat_edge_point(pt, center_pt, outer_ring, outer_nominal,
         )
 
 
+def check_climb_centerline_point(pt, center_pt, z_i, z_ip1, rise,
+                                 outer_ring_i, outer_nominal_i,
+                                 outer_ring_ip1, outer_nominal_ip1,
+                                 inner_ring_i, inner_nominal_i,
+                                 inner_ring_ip1, inner_nominal_ip1,
+                                 edge_clearance, road_width, label):
+    del z_ip1  # kept in signature for symmetry with check_climb_edge_point
+    r, ang, u, inner_a, outer_a = _climb_interpolated_radii(
+        pt, center_pt, z_i, rise,
+        outer_ring_i, outer_nominal_i, outer_ring_ip1, outer_nominal_ip1,
+        inner_ring_i, inner_nominal_i, inner_ring_ip1, inner_nominal_ip1,
+    )
+    lo, hi = band_bounds_actual(inner_a, outer_a, edge_clearance, road_width)
+    if not (lo - CHECK_TOL <= r <= hi + CHECK_TOL):
+        raise RuntimeError(
+            "%s out of band at u=%.2f: r=%.3f allowed=[%.3f, %.3f] at ang=%.3f"
+            % (label, u, r, lo, hi, ang)
+        )
+
+
 def check_climb_edge_point(pt, center_pt, z_i, z_ip1, rise,
-                            outer_ring_i, outer_nominal_i,
-                            outer_ring_ip1, outer_nominal_ip1,
-                            inner_ring_i, inner_nominal_i,
-                            inner_ring_ip1, inner_nominal_ip1,
-                            edge_clearance, label):
-    dx, dy = pt[0] - center_pt[0], pt[1] - center_pt[1]
-    r = math.hypot(dx, dy)
-    ang = math.atan2(dy, dx)
-    u = (pt[2] - z_i) / rise if abs(rise) > 1e-9 else 0.0
-    u = min(max(u, 0.0), 1.0)
-
-    outer_a = (1 - u) * actual_radius_on_ray(outer_ring_i, center_pt, ang, outer_nominal_i) \
-        + u * actual_radius_on_ray(outer_ring_ip1, center_pt, ang, outer_nominal_ip1)
-    inner_a = (1 - u) * actual_radius_on_ray(inner_ring_i, center_pt, ang, inner_nominal_i) \
-        + u * actual_radius_on_ray(inner_ring_ip1, center_pt, ang, inner_nominal_ip1)
-
+                           outer_ring_i, outer_nominal_i,
+                           outer_ring_ip1, outer_nominal_ip1,
+                           inner_ring_i, inner_nominal_i,
+                           inner_ring_ip1, inner_nominal_ip1,
+                           edge_clearance, label):
+    del z_ip1  # kept in signature for backwards compatibility
+    r, ang, u, inner_a, outer_a = _climb_interpolated_radii(
+        pt, center_pt, z_i, rise,
+        outer_ring_i, outer_nominal_i, outer_ring_ip1, outer_nominal_ip1,
+        inner_ring_i, inner_nominal_i, inner_ring_ip1, inner_nominal_ip1,
+    )
     lo = inner_a + edge_clearance
     hi = outer_a - edge_clearance
     if not (lo - CHECK_TOL <= r <= hi + CHECK_TOL):
@@ -308,9 +408,12 @@ def max_grade_on_polyline(pts):
         x0, y0, z0 = pts[i]
         x1, y1, z1 = pts[i + 1]
         horizontal = math.hypot(x1 - x0, y1 - y0)
+        dz = abs(z1 - z0)
         if horizontal <= 1e-9:
+            if dz <= 1e-9:
+                continue  # coincident duplicate point, not a vertical step
             return float("inf")
-        g = abs(z1 - z0) / horizontal
+        g = dz / horizontal
         if g > maximum:
             maximum = g
     return maximum
@@ -318,14 +421,17 @@ def max_grade_on_polyline(pts):
 
 def verify_climb_monotonic(pts, z_i, z_ip1, rise, z_tol=CHECK_TOL):
     lo_z, hi_z = min(z_i, z_ip1) - z_tol, max(z_i, z_ip1) + z_tol
+    rise_sign = 1.0 if rise > 0.0 else (-1.0 if rise < 0.0 else 0.0)
     prev_z = None
     for p in pts:
         z = p[2]
+        if not _is_finite_number(z):
+            raise RuntimeError("Climb curve contains non-finite elevation")
         if z < lo_z or z > hi_z:
             raise RuntimeError(
                 "Climb curve overshoots its elevation interval: z=%.4f "
                 "not in [%.4f, %.4f]" % (z, lo_z, hi_z)
             )
-        if prev_z is not None and (z - prev_z) * rise < -z_tol:
+        if prev_z is not None and rise_sign != 0.0 and (z - prev_z) * rise_sign < -z_tol:
             raise RuntimeError("Climb curve reverses vertical direction at z=%.4f" % z)
         prev_z = z

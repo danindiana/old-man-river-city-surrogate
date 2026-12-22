@@ -8,28 +8,25 @@ package instead of RhinoCommon, since rhino3dm (installed this
 session) does not expose the NURBS loft/offset/intersection ops v8
 depends on. See SESSION.md for what this does and does not prove.
 
-Usage: python3 scripts/run_surrogate.py [output_dir]
+Usage: python3 run_surrogate.py [output_dir]
 """
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(REPO_ROOT, "rhino_stub"))
-sys.path.insert(0, os.path.join(REPO_ROOT, "source"))
-sys.path.insert(0, REPO_ROOT)
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
-import fullers_hybrid_option_b as fh  # noqa: E402 -- needs rhino_stub on path first
-
-from surrogate import geometry as geo
-from surrogate import terraces
-from surrogate import ramp as ramp_mod
-from surrogate import residential
-from surrogate import export
-from surrogate.mesh import Mesh
+from surrogate import export  # noqa: E402
+from surrogate import geometry as geo  # noqa: E402
+from surrogate import preset as preset_mod  # noqa: E402
+from surrogate import ramp as ramp_mod  # noqa: E402
+from surrogate import residential, terraces  # noqa: E402
+from surrogate.mesh import Mesh  # noqa: E402
 
 
 def build_fuller_hybrid_surrogate(preset, center_pt=(0.0, 0.0, 0.0)):
+    fh = preset_mod.load_fuller_hybrid()
     preflight = fh.preflight_fuller_hybrid(preset)
 
     geo.validate(
@@ -117,31 +114,29 @@ def build_fuller_hybrid_surrogate(preset, center_pt=(0.0, 0.0, 0.0)):
     return named_meshes, path_pts, report
 
 
-def main():
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "output")
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    out_dir = args[0] if args else preset_mod.OUTPUT_DIR
     os.makedirs(out_dir, exist_ok=True)
 
-    named_meshes, path_pts, report = build_fuller_hybrid_surrogate(fh.FULLER_HYBRID_PRESET)
+    preset = preset_mod.get_default_preset()
+    named_meshes, path_pts, report = build_fuller_hybrid_surrogate(preset)
 
     obj_path = os.path.join(out_dir, "fuller_hybrid_surrogate.obj")
     dm_path = os.path.join(out_dir, "fuller_hybrid_surrogate.3dm")
+    path_obj = os.path.join(out_dir, "ramp_path.obj")
+
     export.write_obj(named_meshes, obj_path)
     export.write_3dm(named_meshes, dm_path)
-
-    path_obj = os.path.join(out_dir, "ramp_path.obj")
-    with open(path_obj, "w") as f:
-        f.write("o ramp_path\n")
-        for x, y, z in path_pts:
-            f.write("v %.6f %.6f %.6f\n" % (x, y, z))
-        f.write("l " + " ".join(str(i + 1) for i in range(len(path_pts))) + "\n")
+    export.write_polyline_obj(path_pts, path_obj, name="ramp_path")
 
     print("Fuller hybrid surrogate build: PASS")
     print("  preflight:")
     for k, v in report["preflight"].items():
         print(f"    {k:28s} = {v:.6f}")
     print(f"  max_observed_grade        = {report['max_observed_grade']:.4f} "
-          f"(limit {fh.FULLER_HYBRID_PRESET['max_ramp_grade']:.4f} "
-          f"+tol {fh.FULLER_HYBRID_PRESET['grade_tolerance']:.4f})")
+          f"(limit {preset['max_ramp_grade']:.4f} "
+          f"+tol {preset['grade_tolerance']:.4f})")
     print(f"  exterior levels           = {report['ext_levels']}")
     print(f"  interior levels           = {report['int_levels']}")
     print(f"  ramp path points          = {report['ramp_path_points']}")
@@ -151,6 +146,7 @@ def main():
     print(f"  wrote: {obj_path}")
     print(f"  wrote: {dm_path}")
     print(f"  wrote: {path_obj}")
+    return report
 
 
 if __name__ == "__main__":

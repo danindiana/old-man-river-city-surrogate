@@ -13,7 +13,8 @@ collision-checked against neighboring levels).
 """
 
 import math
-from .mesh import Mesh
+
+from .mesh import Mesh, ring_strip
 
 
 def _inward_displace(pts, center_pt, depth):
@@ -23,10 +24,11 @@ def _inward_displace(pts, center_pt, depth):
         dx, dy = x - cx, y - cy
         d = math.hypot(dx, dy)
         if d < 1e-9:
-            out.append((x, y, z))
+            out.append((cx, cy, z))
             continue
+        step = min(depth, d)
         ux, uy = dx / d, dy / d
-        out.append((x - ux * depth, y - uy * depth, z))
+        out.append((x - ux * step, y - uy * step, z))
     return out
 
 
@@ -34,27 +36,29 @@ def build_residential_massing(riser_rings, residential_depth, center_pt):
     """riser_rings: list of (inner_pts_i, outer_pts_ip1) pairs, the same
     point rings terraces.build_terrace_domain used to build each riser
     ring_strip (so massing tracks the exact riser geometry)."""
+    if (
+        isinstance(residential_depth, bool)
+        or not isinstance(residential_depth, (int, float))
+        or not math.isfinite(residential_depth)
+        or residential_depth < 0.0
+    ):
+        raise ValueError("residential_depth must be a finite number >= 0")
+
     blocks = []
-    if residential_depth <= 0.0:
+    if residential_depth == 0.0:
         return blocks
 
     for inner_pts, outer_pts in riser_rings:
-        n = len(inner_pts)
-        front = Mesh()
-        f_in = [front.add_vertex(*p) for p in inner_pts]
-        f_out = [front.add_vertex(*p) for p in outer_pts]
-        for i in range(n):
-            j = (i + 1) % n
-            front.add_quad(f_in[i], f_out[i], f_out[j], f_in[j])
+        if len(inner_pts) != len(outer_pts) or len(inner_pts) < 3:
+            raise ValueError(
+                "Each riser ring pair must have matching lengths >= 3 "
+                f"(got {len(inner_pts)} and {len(outer_pts)})"
+            )
+        front = ring_strip(outer_pts, inner_pts)
 
         inner_disp = _inward_displace(inner_pts, center_pt, residential_depth)
         outer_disp = _inward_displace(outer_pts, center_pt, residential_depth)
-        back = Mesh()
-        b_in = [back.add_vertex(*p) for p in inner_disp]
-        b_out = [back.add_vertex(*p) for p in outer_disp]
-        for i in range(n):
-            j = (i + 1) % n
-            back.add_quad(b_in[j], b_out[j], b_out[i], b_in[i])  # reversed winding
+        back = ring_strip(inner_disp, outer_disp)
 
         shell = Mesh()
         shell.extend(front)
