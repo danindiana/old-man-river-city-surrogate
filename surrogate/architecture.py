@@ -14,6 +14,7 @@ Extends the diagnostic Option B surrogate (`FULLER_HYBRID_PRESET`) with:
 """
 
 import math
+import random
 
 from . import geometry as geo
 from . import preset as preset_mod
@@ -278,29 +279,300 @@ def build_terrace_planters(rings, planter_width=1.4, planter_height=0.55,
     return planters
 
 
-def _add_tree_canopy(mesh, cx, cy, cz, radius=6.5, height=9.0):
-    """Add a low-poly architectural tree crown (octahedral/icosahedral cluster) + trunk."""
-    # Simple 8-sided tapered canopy + short trunk for clean architectural scale cues
-    n = 7
-    trunk_r = radius * 0.14
-    trunk_h = height * 0.34
-    base_ring = []
-    mid_ring = []
-    crown_ring = []
-    for i in range(n):
-        a = 2.0 * math.pi * i / n
+# Precomputed unit icosahedron vertices & faces for fast, organic multi-lobe tree crowns
+_PHI = 0.5 * (1.0 + math.sqrt(5.0))
+_ICO_NORM = math.hypot(1.0, _PHI)
+_ICO_VERTS = [
+    (x / _ICO_NORM, y / _ICO_NORM, z / _ICO_NORM)
+    for x, y, z in (
+        (-1, _PHI, 0), (1, _PHI, 0), (-1, -_PHI, 0), (1, -_PHI, 0),
+        (0, -1, _PHI), (0, 1, _PHI), (0, -1, -_PHI), (0, 1, -_PHI),
+        (_PHI, 0, -1), (_PHI, 0, 1), (-_PHI, 0, -1), (-_PHI, 0, 1),
+    )
+]
+_ICO_FACES = (
+    (0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11),
+    (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8),
+    (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9),
+    (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1),
+)
+
+
+def _add_icosphere_puff(mesh, cx, cy, cz, rx, ry, rz, yaw=0.0):
+    """Add an oriented, slightly squashed icosahedral foliage puff."""
+    cyaw, syaw = math.cos(yaw), math.sin(yaw)
+    base = []
+    for vx, vy, vz in _ICO_VERTS:
+        x0 = vx * rx
+        y0 = vy * ry
+        xr = x0 * cyaw - y0 * syaw
+        yr = x0 * syaw + y0 * cyaw
+        base.append(mesh.add_vertex(cx + xr, cy + yr, cz + vz * rz))
+    for a, b, c in _ICO_FACES:
+        mesh.add_tri(base[a], base[b], base[c])
+
+
+def _add_organic_tree(foliage_mesh, trunks_mesh, cx, cy, cz, radius=2.6, height=4.4,
+                      rng=None, lobes=3):
+    """Add a realistic multi-lobe broadleaf tree crown + tapered woody trunk."""
+    if rng is None:
+        rng = random.Random(0)
+    trunk_r_bot = max(0.10, radius * 0.13)
+    trunk_r_top = trunk_r_bot * 0.55
+    trunk_h = height * rng.uniform(0.32, 0.44)
+    yaw = rng.uniform(0.0, 2.0 * math.pi)
+
+    # 5-sided tapered woody trunk
+    n_t = 5
+    b_ring, t_ring = [], []
+    for i in range(n_t):
+        a = yaw + 2.0 * math.pi * i / n_t
         ca, sa = math.cos(a), math.sin(a)
-        base_ring.append(mesh.add_vertex(cx + trunk_r * ca, cy + trunk_r * sa, cz))
-        mid_ring.append(mesh.add_vertex(cx + radius * 0.78 * ca, cy + radius * 0.78 * sa, cz + trunk_h))
-        crown_ring.append(
-            mesh.add_vertex(cx + radius * ca, cy + radius * sa, cz + trunk_h + height * 0.34)
+        b_ring.append(trunks_mesh.add_vertex(cx + trunk_r_bot * ca, cy + trunk_r_bot * sa, cz))
+        t_ring.append(
+            trunks_mesh.add_vertex(cx + trunk_r_top * ca, cy + trunk_r_top * sa, cz + trunk_h)
         )
-    apex = mesh.add_vertex(cx, cy, cz + trunk_h + height * 0.72)
-    for i in range(n):
-        j = (i + 1) % n
-        mesh.add_quad(base_ring[i], base_ring[j], mid_ring[j], mid_ring[i])
-        mesh.add_quad(mid_ring[i], mid_ring[j], crown_ring[j], crown_ring[i])
-        mesh.add_tri(crown_ring[i], crown_ring[j], apex)
+    for i in range(n_t):
+        j = (i + 1) % n_t
+        trunks_mesh.add_quad(b_ring[i], b_ring[j], t_ring[j], t_ring[i])
+
+    # Primary central crown puff
+    crown_z = cz + trunk_h + height * 0.34
+    _add_icosphere_puff(
+        foliage_mesh, cx, cy, crown_z,
+        radius * rng.uniform(0.88, 1.05),
+        radius * rng.uniform(0.85, 1.02),
+        height * rng.uniform(0.28, 0.36),
+        yaw=yaw,
+    )
+    # Overlapping asymmetric secondary foliage lobes for natural organic silhouette
+    for k in range(max(0, lobes - 1)):
+        la = yaw + (2.0 * math.pi * k / max(1, lobes - 1)) + rng.uniform(-0.45, 0.45)
+        off_r = radius * rng.uniform(0.32, 0.52)
+        off_z = height * rng.uniform(-0.10, 0.14)
+        l_rad = radius * rng.uniform(0.55, 0.78)
+        _add_icosphere_puff(
+            foliage_mesh,
+            cx + off_r * math.cos(la),
+            cy + off_r * math.sin(la),
+            crown_z + off_z,
+            l_rad,
+            l_rad * rng.uniform(0.85, 1.12),
+            l_rad * rng.uniform(0.72, 0.96),
+            yaw=la,
+        )
+
+
+def _add_oriented_box(mesh, cx, cy, z0, length_t, width_r, height_z, ux, uy):
+    """Add a box aligned with radial unit vector (ux, uy) and tangent (-uy, ux)."""
+    tx, ty = -uy, ux
+    hl, hw = 0.5 * length_t, 0.5 * width_r
+    corners = (
+        (-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw)
+    )
+    bot = []
+    top = []
+    for cl, cw in corners:
+        px = cx + cl * tx + cw * ux
+        py = cy + cl * ty + cw * uy
+        bot.append(mesh.add_vertex(px, py, z0))
+        top.append(mesh.add_vertex(px, py, z0 + height_z))
+    for i in range(4):
+        j = (i + 1) % 4
+        mesh.add_quad(bot[i], bot[j], top[j], top[i])
+    mesh.add_quad(top[0], top[1], top[2], top[3])
+
+
+def _add_terrace_pergola(pergola_mesh, awning_mesh, cx, cy, cz, ux, uy,
+                         length_t=5.2, depth_r=2.8, height_z=2.45, with_awning=True):
+    """Add an architectural cedar shade pergola + optional fabric patio canopy."""
+    tx, ty = -uy, ux
+    post_w = 0.16
+    hl = 0.45 * length_t
+    hd = 0.42 * depth_r
+    # 4 corner timber posts
+    for sl in (-hl, hl):
+        for sd in (-hd, hd):
+            px = cx + sl * tx + sd * ux
+            py = cy + sl * ty + sd * uy
+            _add_oriented_box(pergola_mesh, px, py, cz, post_w, post_w, height_z, ux, uy)
+    # 2 longitudinal timber beams + 3 cross rafters
+    for sd in (-hd, hd):
+        px = cx + sd * ux
+        py = cy + sd * uy
+        _add_oriented_box(
+            pergola_mesh, px, py, cz + height_z - 0.12, length_t, 0.14, 0.18, ux, uy
+        )
+    for sl in (-hl * 0.7, 0.0, hl * 0.7):
+        px = cx + sl * tx
+        py = cy + sl * ty
+        _add_oriented_box(
+            pergola_mesh, px, py, cz + height_z + 0.04, 0.12, depth_r * 1.05, 0.10, ux, uy
+        )
+    if with_awning:
+        _add_oriented_box(
+            awning_mesh, cx, cy, cz + height_z + 0.13,
+            length_t * 0.92, depth_r * 0.88, 0.07, ux, uy,
+        )
+
+
+def build_stochastic_terrace_life(
+    ext_rings,
+    int_rings,
+    center_pt=(0.0, 0.0, 0.0),
+    seed=1971,
+    density_scale=1.0,
+    ramp_sector_range=(-0.05, 0.5 * math.pi + 0.05),
+):
+    """Populate exterior and interior terraces with staggered, stochastic trees,
+    shrubs, cedar pergolas, and personalized patio awnings for a lived-in look.
+
+    Strictly excludes the vehicular switchback ramp sector on exterior terraces
+    so no vegetation or structure ever intrudes on the roadbed.
+    """
+    rng = random.Random(seed)
+    foliage_deep = Mesh()
+    foliage_lush = Mesh()
+    foliage_gold = Mesh()
+    trunks = Mesh()
+    pergolas = Mesh()
+    awnings = Mesh()
+
+    species_meshes = (foliage_deep, foliage_lush, foliage_gold)
+    ext_tree_count = 0
+    int_tree_count = 0
+    pergola_count = 0
+    awning_count = 0
+
+    cx, cy, _ = center_pt
+    ramp_lo, ramp_hi = ramp_sector_range
+    golden_step = 2.399963229728653  # golden angle in radians for natural staggering
+
+    def _pick_species(level_frac, theta):
+        # Rich mix of deep oak/emerald (48%), sunlit Midwest maple (38%), warm gold accent (14%)
+        u = rng.random() + 0.06 * math.sin(theta * 2.0 + level_frac * 5.0)
+        if u < 0.48:
+            return species_meshes[0]
+        if u < 0.86:
+            return species_meshes[1]
+        return species_meshes[2]
+
+    # 1. Exterior terraces (all 50 tiers, avoiding switchback ramp quadrant)
+    n_ext = len(ext_rings)
+    for lvl_idx, (outer_pts, _, _, inner_pts, _) in enumerate(ext_rings):
+        n_pts = len(outer_pts)
+        if n_pts < 8:
+            continue
+        lvl_frac = lvl_idx / max(1, n_ext - 1)
+        # Approximate circumferential spacing (~22-34 m depending on density_scale)
+        sample_p = outer_pts[0]
+        r_approx = math.hypot(sample_p[0] - cx, sample_p[1] - cy)
+        circum = 2.0 * math.pi * r_approx
+        # Cluster modulation waves create organic neighborhood groves vs open sunlit patios
+        cluster_phase = lvl_idx * golden_step
+        n_slots = max(12, int((circum / 28.0) * density_scale))
+        stride = max(1, n_pts // n_slots)
+        offset = int((lvl_idx * 13) % max(1, stride))
+
+        for k in range(offset, n_pts, stride):
+            ox, oy, oz = outer_pts[k]
+            ix, iy, _ = inner_pts[k]
+            dx, dy = ox - cx, oy - cy
+            d = math.hypot(dx, dy)
+            if d < 1e-6:
+                continue
+            th = math.atan2(dy, dx)
+            if th < 0.0:
+                th += 2.0 * math.pi
+            # Strict ramp-sector clearance on exterior terraces
+            if ramp_lo <= th <= ramp_hi or (th >= 2.0 * math.pi + ramp_lo):
+                continue
+
+            ux, uy = dx / d, dy / d
+            # Spatial neighborhood grove wave (staggered across levels & azimuth)
+            grove_wave = 0.5 + 0.5 * math.sin(th * 5.0 + cluster_phase) * math.cos(
+                th * 3.0 - lvl_frac * 9.0
+            )
+            # Southern/western sunny terraces get slightly lusher plantings
+            sun_bias = 0.12 * (-math.sin(th) - 0.5 * math.cos(th))
+            p_tree = min(0.88, max(0.18, 0.42 + 0.34 * grove_wave + sun_bias))
+
+            if rng.random() < p_tree:
+                # Plant tucked near outer planter strip (0.15..0.46 across tread from outer rim)
+                t_in = rng.uniform(0.14, 0.46)
+                px = ox + (ix - ox) * t_in
+                py = oy + (iy - oy) * t_in
+                # Vary size organically from compact patio shrubs to stately 5.5 m terrace trees
+                is_canopy = rng.random() < 0.58
+                rad = rng.uniform(1.85, 3.05) if is_canopy else rng.uniform(1.05, 1.75)
+                ht = rng.uniform(3.4, 5.6) if is_canopy else rng.uniform(1.7, 3.0)
+                _add_organic_tree(
+                    _pick_species(lvl_frac, th),
+                    trunks,
+                    px, py, oz + 0.08,
+                    radius=rad, height=ht, rng=rng,
+                    lobes=3 if is_canopy else 2,
+                )
+                ext_tree_count += 1
+            elif rng.random() < 0.34:
+                # Personalized cedar terrace pergola + optional shaded canvas awning
+                t_in = rng.uniform(0.45, 0.72)
+                px = ox + (ix - ox) * t_in
+                py = oy + (iy - oy) * t_in
+                has_awning = rng.random() < 0.65
+                _add_terrace_pergola(
+                    pergolas, awnings, px, py, oz + 0.02, ux, uy,
+                    length_t=rng.uniform(4.2, 6.8),
+                    depth_r=rng.uniform(2.4, 3.3),
+                    height_z=rng.uniform(2.35, 2.65),
+                    with_awning=has_awning,
+                )
+                pergola_count += 1
+                if has_awning:
+                    awning_count += 1
+
+    # 2. Interior amphitheater terraces (lush hanging gardens around the 360-deg bowl)
+    n_int = len(int_rings)
+    for lvl_idx, (outer_pts, _, _, inner_pts, _) in enumerate(int_rings[1:-1], start=1):
+        n_pts = len(outer_pts)
+        if n_pts < 8:
+            continue
+        lvl_frac = lvl_idx / max(1, n_int - 1)
+        sample_p = outer_pts[0]
+        r_approx = math.hypot(sample_p[0] - cx, sample_p[1] - cy)
+        circum = 2.0 * math.pi * r_approx
+        cluster_phase = lvl_idx * golden_step * 1.3
+        n_slots = max(10, int((circum / 26.0) * density_scale))
+        stride = max(1, n_pts // n_slots)
+        offset = int((lvl_idx * 17) % max(1, stride))
+
+        for k in range(offset, n_pts, stride):
+            ox, oy, oz = outer_pts[k]
+            ix, iy, _ = inner_pts[k]
+            th = math.atan2(oy - cy, ox - cx)
+            grove_wave = 0.5 + 0.5 * math.sin(th * 6.0 + cluster_phase)
+            if rng.random() < (0.36 + 0.36 * grove_wave):
+                t_in = rng.uniform(0.22, 0.58)
+                px = ox + (ix - ox) * t_in
+                py = oy + (iy - oy) * t_in
+                rad = rng.uniform(1.15, 2.25)
+                ht = rng.uniform(2.0, 4.1)
+                _add_organic_tree(
+                    _pick_species(lvl_frac, th),
+                    trunks,
+                    px, py, oz + 0.06,
+                    radius=rad, height=ht, rng=rng, lobes=2,
+                )
+                int_tree_count += 1
+
+    stats = {
+        "seed": seed,
+        "exterior_trees": ext_tree_count,
+        "interior_trees": int_tree_count,
+        "pergolas": pergola_count,
+        "awnings": awning_count,
+    }
+    return foliage_deep, foliage_lush, foliage_gold, trunks, pergolas, awnings, stats
 
 
 def _add_box(mesh, cx, cy, z0, sx, sy, sz):
@@ -321,40 +593,48 @@ def _add_box(mesh, cx, cy, z0, sx, sy, sz):
     mesh.add_quad(v4, v5, v6, v7)
 
 
-def build_central_park_features(center_pt, floor_radius, floor_z, field, ring_n=128):
+def build_central_park_features(center_pt, floor_radius, floor_z, field, ring_n=128, seed=1971):
     """Build an organic central reflecting lagoon, sculpted domed civic pavilion,
-    and landscaped park tree groves at z=0."""
+    perimeter boardwalk, and multi-species organic park tree groves at z=0."""
+    rng = random.Random(seed + 7)
     cx, cy, cz = center_pt
-    # Organic curved reflecting lagoon (elliptical + gentle 3-lobe shoreline)
     n = max(48, ring_n)
     water_pts = []
+    shore_out = []
     for i in range(n):
         th = 2.0 * math.pi * i / n
-        r_var = floor_radius * (0.44 + 0.08 * math.cos(2.0 * th - 0.6) + 0.04 * math.sin(3.0 * th + 0.4))
-        water_pts.append((cx + r_var * math.cos(th), cy + r_var * math.sin(th), cz + floor_z + 0.14))
+        r_var = floor_radius * (
+            0.44 + 0.08 * math.cos(2.0 * th - 0.6) + 0.04 * math.sin(3.0 * th + 0.4)
+        )
+        ca, sa = math.cos(th), math.sin(th)
+        water_pts.append((cx + r_var * ca, cy + r_var * sa, cz + floor_z + 0.14))
+        shore_out.append((cx + (r_var + 3.2) * ca, cy + (r_var + 3.2) * sa, cz + floor_z + 0.34))
     water = fan_disc((cx, cy, cz + floor_z + 0.14), water_pts)
 
-    # Sculpted stepped civic pavilion with low golden dome + radial footbridges
+    # Sculpted stepped civic pavilion with low domed roof, perimeter boardwalk & radial footbridges
     pavilion = Mesh()
-    for r_fac, z_bot, z_top in ((0.18, 0.18, 1.5), (0.14, 1.5, 3.2), (0.095, 3.2, 7.8)):
+    pavilion.extend(ring_strip(shore_out, [(x, y, z + 0.16) for x, y, z in water_pts]))
+    for r_fac, z_bot, z_top in (
+        (0.18, 0.18, 1.5), (0.14, 1.5, 3.2), (0.10, 3.2, 7.4), (0.065, 7.4, 9.6)
+    ):
         r_b = geo.ring_points(center_pt, floor_radius * r_fac, floor_z + z_bot, field, 48)
-        r_t = geo.ring_points(center_pt, floor_radius * (r_fac * 0.88), floor_z + z_top, field, 48)
+        r_t = geo.ring_points(center_pt, floor_radius * (r_fac * 0.86), floor_z + z_top, field, 48)
         pavilion.extend(ring_strip(r_b, r_t))
         pavilion.extend(fan_disc((cx, cy, cz + floor_z + z_top), r_t))
-    # Four graceful radial pedestrian footbridges spanning the lagoon
+
     for ang_deg in (20, 110, 200, 290):
         ang = math.radians(ang_deg)
         ca, sa = math.cos(ang), math.sin(ang)
         nx, ny = -sa, ca
         hw = 3.2
         r_in = floor_radius * 0.16
-        r_out = floor_radius * 0.62
-        segs = 8
+        r_out = floor_radius * 0.66
+        segs = 10
         prev = None
         for s in range(segs + 1):
             t = s / segs
             r = r_in + (r_out - r_in) * t
-            arch_z = floor_z + 1.0 + 1.4 * math.sin(math.pi * t)
+            arch_z = floor_z + 1.0 + 1.6 * math.sin(math.pi * t)
             px, py = cx + r * ca, cy + r * sa
             vl = pavilion.add_vertex(px - nx * hw, py - ny * hw, cz + arch_z)
             vr = pavilion.add_vertex(px + nx * hw, py + ny * hw, cz + arch_z)
@@ -362,50 +642,55 @@ def build_central_park_features(center_pt, floor_radius, floor_z, field, ring_n=
                 pavilion.add_quad(prev[0], prev[1], vr, vl)
             prev = (vl, vr)
 
-    # Architectural tree groves scattered organically around the meadow perimeter
-    trees = Mesh()
-    for ring_frac, count, phase in ((0.64, 24, 0.1), (0.78, 34, 0.35), (0.89, 42, 0.6)):
+    # Lush organic broadleaf tree groves scattered stochastically around the park meadow
+    p_deep = Mesh()
+    p_lush = Mesh()
+    p_gold = Mesh()
+    p_trunks = Mesh()
+    species = (p_deep, p_lush, p_gold)
+    park_tree_count = 0
+    for ring_frac, count in ((0.61, 30), (0.74, 44), (0.87, 58)):
         for i in range(count):
-            th = 2.0 * math.pi * (i + phase) / count
-            # Leave corridors open near the 4 footbridges
-            if any(abs(((math.degrees(th) - b + 180) % 360) - 180) < 9.0 for b in (20, 110, 200, 290)):
+            th = (2.0 * math.pi * i / count) + rng.uniform(-0.08, 0.08)
+            if any(abs(((math.degrees(th) - b + 180) % 360) - 180) < 8.5 for b in (20, 110, 200, 290)):
                 continue
-            jitter_r = 1.0 + 0.08 * math.sin(i * 3.7 + phase * 11.0)
-            r = floor_radius * ring_frac * jitter_r
+            r = floor_radius * ring_frac * rng.uniform(0.92, 1.05)
             tx = cx + r * math.cos(th)
             ty = cy + r * math.sin(th)
-            rad = 5.2 + 2.4 * ((i * 7) % 5) / 4.0
-            ht = 7.5 + 4.5 * ((i * 11) % 5) / 4.0
-            _add_tree_canopy(trees, tx, ty, cz + floor_z + 0.05, radius=rad, height=ht)
+            rad = rng.uniform(4.2, 7.6)
+            ht = rng.uniform(6.8, 12.2)
+            u = rng.random()
+            sp = species[0] if u < 0.45 else (species[1] if u < 0.82 else species[2])
+            _add_organic_tree(sp, p_trunks, tx, ty, cz + floor_z + 0.05,
+                              radius=rad, height=ht, rng=rng, lobes=3)
+            park_tree_count += 1
 
-    return water, pavilion, trees
+    return water, pavilion, p_deep, p_lush, p_gold, p_trunks, park_tree_count
 
 
-def build_mississippi_context(site_radius=804.672, extent=14000.0):
+def build_mississippi_context(site_radius=804.672, extent=14000.0, seed=1971,
+                              include_forest=True):
     """Build surrounding East St. Louis alluvial floodplain terrain (28 km wide so
-    no horizon edges appear), a sinuous Mississippi River channel to the west,
+    no horizon edges appear), sinuous Mississippi River, riparian forest groves,
     radial transit avenues, true-scale Gateway Arch (192 m), and St. Louis skyline."""
+    rng = random.Random(seed + 19)
     terrain = Mesh()
     grid_n = 110
     step = (2.0 * extent) / grid_n
 
-    # River runs roughly north-south along x ~ -1580 m with a natural meander
     def river_center_x(y):
         return -1580.0 + 320.0 * math.sin(y / 1600.0) - 120.0 * math.cos(y / 850.0)
 
     def ground_z(x, y):
         r = math.hypot(x, y)
-        # Keep the 1-mile crater pad flat at z = -0.35 m so the model sits cleanly on it
         if r < site_radius * 1.06:
             return -0.35
-        # Gentle depression for the Mississippi River channel
         rx = river_center_x(y)
         dist_river = abs(x - rx)
         river_half_w = 250.0
         if dist_river < river_half_w:
             return -6.5
         bank_t = min(1.0, (dist_river - river_half_w) / 180.0)
-        # Gentle distant bluffs on east Illinois side and west Missouri hills
         bluff = 0.0
         if x > 1800.0:
             bluff = 48.0 * min(1.0, ((x - 1800.0) / (extent - 1800.0))) ** 1.25
@@ -461,7 +746,7 @@ def build_mississippi_context(site_radius=804.672, extent=14000.0):
         nx, ny = -sa, ca
         road_half_w = 14.0
         r_start = site_radius * 0.99
-        r_end = site_radius + 3200.0
+        r_end = site_radius + 3600.0
         segs = 28
         prev_l = prev_r = None
         for s in range(segs + 1):
@@ -495,35 +780,84 @@ def build_mississippi_context(site_radius=804.672, extent=14000.0):
         rad = 3.2 + 5.0 * u_mid
         _add_strut(arch, arch_pts[s], arch_pts[s + 1], rad)
 
-    # Subtle true-scale St. Louis downtown skyline massing behind the Gateway Arch
+    # Stepped true-scale St. Louis downtown skyline massing behind the Gateway Arch
     skyline = Mesh()
     towers = [
-        # (x, y, width_x, width_y, height_m) -- realistic 55-180 m St. Louis towers
-        (-2540, 380, 52, 52, 181.0),   # One Metropolitan Square
-        (-2480, 210, 48, 44, 150.0),   # AT&T Center
-        (-2620, 140, 44, 44, 140.0),   # Thomas F. Eagleton Courthouse
-        (-2460, 520, 46, 42, 128.0),   # Bank of America Plaza
-        (-2580, 280, 42, 38, 120.0),
-        (-2420, 80, 40, 40, 108.0),
-        (-2520, -40, 44, 42, 98.0),
-        (-2660, 460, 48, 44, 92.0),
-        (-2390, 360, 38, 36, 86.0),
-        (-2610, -160, 46, 40, 82.0),
-        (-2480, 660, 44, 42, 78.0),
-        (-2720, 260, 52, 48, 76.0),
-        (-2440, -240, 42, 38, 72.0),
-        (-2560, 790, 48, 44, 68.0),
-        (-2760, 40, 50, 46, 65.0),
-        (-2360, 620, 38, 38, 62.0),
-        (-2680, 610, 46, 42, 58.0),
-        (-2420, -380, 44, 42, 56.0),
-        (-2520, 920, 46, 44, 52.0),
-        (-2640, -320, 48, 44, 50.0),
+        (-2540, 380, 56, 56, 181.0),   # One Metropolitan Square
+        (-2480, 210, 52, 46, 150.0),   # AT&T Center
+        (-2620, 140, 48, 46, 140.0),   # Thomas F. Eagleton Courthouse
+        (-2460, 520, 48, 44, 128.0),   # Bank of America Plaza
+        (-2580, 280, 44, 40, 120.0),
+        (-2420, 80, 42, 42, 108.0),
+        (-2520, -40, 46, 44, 98.0),
+        (-2660, 460, 50, 46, 92.0),
+        (-2390, 360, 40, 38, 86.0),
+        (-2610, -160, 48, 42, 82.0),
+        (-2480, 660, 46, 44, 78.0),
+        (-2720, 260, 54, 50, 76.0),
+        (-2440, -240, 44, 40, 72.0),
+        (-2560, 790, 50, 46, 68.0),
+        (-2760, 40, 52, 48, 65.0),
+        (-2360, 620, 40, 40, 62.0),
+        (-2680, 610, 48, 44, 58.0),
+        (-2420, -380, 46, 44, 56.0),
+        (-2520, 920, 48, 46, 52.0),
+        (-2640, -320, 50, 46, 50.0),
+        (-2450, 1050, 46, 42, 46.0),
+        (-2580, -480, 48, 44, 48.0),
     ]
     for tx, ty, sx, sy, sz in towers:
-        _add_box(skyline, tx, ty, ground_z(tx, ty) - 1.0, sx, sy, sz)
+        z_base = ground_z(tx, ty) - 1.0
+        # Stepped podium + main shaft + crown setback for crisp architectural silhouette
+        _add_box(skyline, tx, ty, z_base, sx * 1.12, sy * 1.12, sz * 0.22)
+        _add_box(skyline, tx, ty, z_base + sz * 0.22, sx * 0.92, sy * 0.92, sz * 0.64)
+        _add_box(skyline, tx, ty, z_base + sz * 0.86, sx * 0.62, sy * 0.62, sz * 0.14)
 
-    return terrain, river, roads, arch, skyline
+    # Riparian forest groves lining both Mississippi riverbanks & East St. Louis greenbelt
+    rf_deep = Mesh()
+    rf_lush = Mesh()
+    rf_gold = Mesh()
+    rf_trunks = Mesh()
+    rf_count = 0
+    if include_forest:
+        species = (rf_deep, rf_lush, rf_gold)
+        # Riverbank woods (both east and west banks near the visible framing corridor)
+        for y in range(-2800, 3400, 72):
+            rx = river_center_x(y)
+            for side in (-1.0, 1.0):
+                for _ in range(2):
+                    tx = rx + side * rng.uniform(330.0, 520.0)
+                    ty = y + rng.uniform(-35.0, 35.0)
+                    # Keep the Gateway Arch grounds open immediately around the Arch legs
+                    if math.hypot(tx - arch_x, ty - arch_y) < 165.0:
+                        continue
+                    if math.hypot(tx, ty) < site_radius * 1.08:
+                        continue
+                    rad = rng.uniform(11.0, 21.0)
+                    ht = rng.uniform(15.0, 26.0)
+                    u = rng.random()
+                    sp = species[0] if u < 0.50 else (species[1] if u < 0.84 else species[2])
+                    _add_organic_tree(sp, rf_trunks, tx, ty, ground_z(tx, ty) - 0.2,
+                                      radius=rad, height=ht, rng=rng, lobes=2)
+                    rf_count += 1
+        # Greenbelt park ring immediately encircling the 1-mile crater base
+        for i in range(96):
+            th = (2.0 * math.pi * i / 96.0) + rng.uniform(-0.02, 0.02)
+            # Clear the 5 radial transit boulevards
+            if any(abs(((math.degrees(th) - a + 180) % 360) - 180) < 3.5 for a in (0, 60, 120, 240, 300)):
+                continue
+            r = site_radius + rng.uniform(32.0, 185.0)
+            tx = r * math.cos(th)
+            ty = r * math.sin(th)
+            rad = rng.uniform(8.5, 16.5)
+            ht = rng.uniform(12.0, 21.0)
+            u = rng.random()
+            sp = species[0] if u < 0.48 else (species[1] if u < 0.82 else species[2])
+            _add_organic_tree(sp, rf_trunks, tx, ty, ground_z(tx, ty) - 0.1,
+                              radius=rad, height=ht, rng=rng, lobes=2)
+            rf_count += 1
+
+    return terrain, river, roads, arch, skyline, (rf_deep, rf_lush, rf_gold, rf_trunks, rf_count)
 
 
 def build_architectural_surrogate(
@@ -532,6 +866,8 @@ def build_architectural_surrogate(
     ring_n=256,
     include_dome=True,
     include_context=True,
+    include_vegetation=True,
+    vegetation_seed=1971,
 ):
     """Build the full high-resolution architectural assembly for rendering & analysis."""
     if preset is None:
@@ -589,9 +925,42 @@ def build_architectural_surrogate(
                                           center_pt=center_pt)
     int_planters = build_terrace_planters(int_rings[1:-1], planter_width=1.0, planter_height=0.45,
                                           center_pt=center_pt)
-    central_water, civic_pavilion, park_trees = build_central_park_features(
-        center_pt, preset["central_floor_radius"], central_floor_z, field, ring_n=ring_n // 2
+    (
+        central_water, civic_pavilion,
+        p_deep, p_lush, p_gold, p_trunks, park_tree_count,
+    ) = build_central_park_features(
+        center_pt, preset["central_floor_radius"], central_floor_z, field,
+        ring_n=ring_n // 2, seed=vegetation_seed,
     )
+
+    foliage_deep = p_deep
+    foliage_lush = p_lush
+    foliage_gold = p_gold
+    tree_trunks = p_trunks
+    terrace_pergolas = Mesh()
+    terrace_awnings = Mesh()
+    veg_stats = {
+        "seed": vegetation_seed,
+        "exterior_trees": 0,
+        "interior_trees": 0,
+        "park_trees": park_tree_count,
+        "riverfront_trees": 0,
+        "pergolas": 0,
+        "awnings": 0,
+    }
+    if include_vegetation:
+        density_scale = min(1.0, ring_n / 256.0)
+        (
+            t_deep, t_lush, t_gold, t_trunks, terrace_pergolas, terrace_awnings, t_stats
+        ) = build_stochastic_terrace_life(
+            ext_rings, int_rings, center_pt=center_pt,
+            seed=vegetation_seed, density_scale=density_scale,
+        )
+        foliage_deep.extend(t_deep)
+        foliage_lush.extend(t_lush)
+        foliage_gold.extend(t_gold)
+        tree_trunks.extend(t_trunks)
+        veg_stats.update(t_stats)
 
     named_meshes = {
         "ext_treads": terraces.combine(ext_tread_meshes),
@@ -603,7 +972,12 @@ def build_architectural_surrogate(
         "central_floor": central_floor_mesh or Mesh(),
         "central_water": central_water,
         "civic_pavilion": civic_pavilion,
-        "park_trees": park_trees,
+        "foliage_deep": foliage_deep,
+        "foliage_lush": foliage_lush,
+        "foliage_gold": foliage_gold,
+        "tree_trunks": tree_trunks,
+        "terrace_pergolas": terrace_pergolas,
+        "terrace_awnings": terrace_awnings,
         "residential_massing": terraces.combine(residential_blocks),
         "ramp_ribbon": ribbon_mesh,
     }
@@ -622,14 +996,22 @@ def build_architectural_surrogate(
         named_meshes["dome_glazing"] = dome_glazing
 
     if include_context:
-        terrain, river, roads, arch, skyline = build_mississippi_context(
-            site_radius=preset["site_radius"]
+        terrain, river, roads, arch, skyline, rf_bundle = build_mississippi_context(
+            site_radius=preset["site_radius"],
+            seed=vegetation_seed,
+            include_forest=include_vegetation,
         )
+        rf_deep, rf_lush, rf_gold, rf_trunks, rf_count = rf_bundle
         named_meshes["terrain"] = terrain
         named_meshes["river"] = river
         named_meshes["transit_roads"] = roads
         named_meshes["gateway_arch"] = arch
         named_meshes["stl_skyline"] = skyline
+        named_meshes["riverfront_foliage_deep"] = rf_deep
+        named_meshes["riverfront_foliage_lush"] = rf_lush
+        named_meshes["riverfront_foliage_gold"] = rf_gold
+        named_meshes["riverfront_trunks"] = rf_trunks
+        veg_stats["riverfront_trees"] = rf_count
 
     report = {
         "max_observed_grade": max_grade,
@@ -640,6 +1022,7 @@ def build_architectural_surrogate(
         "ramp_ribbon_faces": len(ribbon_mesh),
         "residential_blocks": len(residential_blocks),
         "dome_metrics": dome_metrics,
+        "vegetation_stats": veg_stats,
         "total_faces": sum(len(m) for m in named_meshes.values()),
     }
     return named_meshes, path_pts, report

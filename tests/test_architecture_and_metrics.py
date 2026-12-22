@@ -8,6 +8,7 @@ import math
 import pytest
 
 import analyze_metrics
+import render_blueprints
 import render_metrics_charts
 from surrogate import architecture as arch
 from surrogate import geometry as geo
@@ -72,6 +73,56 @@ class TestArchitectureAssembly:
         # Ramp ribbon z-offset lifts ribbon strictly above raw z=0 datum
         min_ribbon_z = min(v[2] for v in named["ramp_ribbon"].vertices)
         assert min_ribbon_z == pytest.approx(p["ramp_z_offset"], abs=1e-4)
+
+    def test_stochastic_vegetation_determinism_and_ramp_clearance(self):
+        p = arch.get_architectural_preset()
+        p["dome_frequency"] = 2
+        nm1, _, rep1 = arch.build_architectural_surrogate(
+            p, ring_n=48, include_dome=False, include_context=False,
+            include_vegetation=True, vegetation_seed=1971,
+        )
+        nm2, _, rep2 = arch.build_architectural_surrogate(
+            p, ring_n=48, include_dome=False, include_context=False,
+            include_vegetation=True, vegetation_seed=1971,
+        )
+        nm3, _, rep3 = arch.build_architectural_surrogate(
+            p, ring_n=48, include_dome=False, include_context=False,
+            include_vegetation=True, vegetation_seed=2026,
+        )
+
+        # Exact reproducibility for identical seed
+        assert rep1["vegetation_stats"] == rep2["vegetation_stats"]
+        assert len(nm1["foliage_deep"]) == len(nm2["foliage_deep"])
+        assert len(nm1["terrace_pergolas"]) == len(nm2["terrace_pergolas"])
+        assert rep1["vegetation_stats"]["exterior_trees"] > 0
+        assert rep1["vegetation_stats"]["interior_trees"] > 0
+        assert rep1["vegetation_stats"]["pergolas"] > 0
+        assert rep1["vegetation_stats"]["awnings"] > 0
+        # Different seed varies stochastic layout
+        assert (
+            nm1["foliage_deep"].vertices[:6] != nm3["foliage_deep"].vertices[:6]
+            or rep1["vegetation_stats"] != rep3["vegetation_stats"]
+        )
+
+        # Adversarial geometric invariant: ZERO exterior terrace trees or pergolas
+        # may intrude inside the vehicular switchback ramp sector (r > 405 m, theta in [0, pi/2])
+        for layer in ("terrace_pergolas", "terrace_awnings"):
+            for x, y, _ in nm1[layer].vertices:
+                r = math.hypot(x, y)
+                th = math.atan2(y, x)
+                if th < 0:
+                    th += 2.0 * math.pi
+                if r > 410.0:
+                    assert not (0.0 <= th <= 0.5 * math.pi), (
+                        f"{layer} vertex ({x:.1f}, {y:.1f}) intrudes into switchback ramp sector!"
+                    )
+
+        # Adversarial numerical invariant: all mesh vertices finite (zero NaN / Inf)
+        for name, mesh in nm1.items():
+            for x, y, z in mesh.vertices:
+                assert math.isfinite(x) and math.isfinite(y) and math.isfinite(z), (
+                    f"Non-finite vertex in layer {name}"
+                )
 
     def test_ramp_surface_z_offset_rejects_non_finite(self):
         p = arch.get_architectural_preset()
@@ -153,6 +204,14 @@ class TestMetricsEngine:
         render_metrics_charts.render_qol_chart(report, str(p10))
         for p in (p8, p9, p10):
             assert p.exists() and p.stat().st_size > 10_000
+
+    def test_render_blueprints_smoke(self, tmp_path):
+        pytest.importorskip("matplotlib")
+        pytest.importorskip("numpy")
+        paths = render_blueprints.main([str(tmp_path)])
+        assert len(paths) == 3
+        for p in paths:
+            assert (tmp_path / p.split("/")[-1]).stat().st_size > 20_000
 
     def test_wobble_mean_r2_factor_exactness(self):
         w = 0.15

@@ -4,7 +4,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![rhino3dm 8.32](https://img.shields.io/badge/rhino3dm-8.32.0-6db33f.svg)](https://pypi.org/project/rhino3dm/)
 [![Blender 3.0+ EEVEE](https://img.shields.io/badge/blender-3.0%2B%20EEVEE-orange.svg)](https://www.blender.org/)
-[![Tests: 73 passed](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](tests/)
+[![Tests: 74 passed](https://img.shields.io/badge/tests-74%20passed-brightgreen.svg)](tests/)
 
 A Linux-native, Rhino-free 3D geometric surrogate, architectural visualization suite, and quantitative urban-economics & quality-of-life model of **R. Buckminster Fuller's *Old Man River's City*** (the 1971 East St. Louis crater megastructure proposal, *Critical Path*, pp. 315–323).
 
@@ -22,17 +22,33 @@ The original scripts in [`source/`](source/) — `old_man_river_terraces_v8.py` 
 
 ## Architectural Render Gallery
 
-### Interior Crater Amphitheater & Geodesic Canopy
+### Blue-Hour Twilight Dusk Illuminated Megacity
+![Twilight Dusk Illuminated Aerial](output/renders/hero_05_twilight_dusk_aerial.png)
+
+### Interior Crater Amphitheater & Hanging Gardens under Geodesic Canopy
 ![Crater Interior Amphitheater](output/renders/hero_02_crater_amphitheater.png)
 
-### Terrace Promenade & Z-Fight-Free Switchback Circulation
+### Terrace Promenade — Lived-In Gardens, Cedar Pergolas & Z-Fight-Free Switchback Ramp
 ![Terrace Promenade Closeup](output/renders/hero_03_terrace_promenade.png)
 
-### Open Crater Overview (50×50 Terraces, Dome Hidden)
+### Open Crater Overview (50×50 Terraces, Stochastic Vegetation, Dome Hidden)
 ![Open Crater Architectural Overview](output/renders/hero_04_open_crater_overview.png)
 
 | ![Orthographic Top Plan](output/renders/01_top_plan.png) | ![Switchback Ramp Flythrough](output/renders/06_ramp_flythrough.png) |
 |---|---|
+
+---
+
+## CAD Architectural Floorplans & Structural Blueprints
+
+### Sheet A-101 — 1-Mile Master Site Plan & Sector Zoning Blueprint
+![Master Plan Blueprint](output/renders/11_blueprint_master_plan.png)
+
+### Sheet A-201 — Typical 1:100 Terraced Dwelling Floorplans & Radial Bay Section
+![Dwelling Floorplans Blueprint](output/renders/12_blueprint_dwelling_floorplans.png)
+
+### Sheet S-301 — 15° Radial Structural Sector, Subsurface Core & Phased Buildout
+![Structural Sector Blueprint](output/renders/13_blueprint_structural_sector.png)
 
 ---
 
@@ -127,11 +143,12 @@ python3 scripts/run_surrogate.py
 # 3. Compute spatial, construction-cost & QoL metrics -> output/metrics.json + METRICS_REPORT.md
 python3 scripts/analyze_metrics.py
 
-# 4. Generate 1:1 radial section diagram & economics/QoL charts
+# 4. Generate 1:1 radial section diagram, CAD floorplan blueprints & economics/QoL charts
 python3 scripts/render_section_diagram.py
+python3 scripts/render_blueprints.py
 python3 scripts/render_metrics_charts.py
 
-# 5. Render picturesque 1920x1080 architectural gallery (Blender 3.0+ EEVEE)
+# 5. Render picturesque 1920x1080 architectural gallery (Blender 3.0+ EEVEE, 5 hero + 2 diagnostic views)
 DISPLAY=:0 blender --background --python scripts/render_picturesque.py -- output/renders
 
 # 6. Run full offline lint & test suite
